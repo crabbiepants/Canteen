@@ -73,6 +73,7 @@ On Windows, `tools\install.ps1` runs both and, if they pass, copies the addon in
 ## Git and releases
 
 - Run the tests before every commit. Write commit messages as a short sentence about what changed for the player.
+- Keep the history in a straight line, with no merge commits. Squash or rebase pull requests, and rebase a branch onto `main` instead of merging `main` into it.
 - Commit, push, tag or upload to CurseForge only when asked.
 - The version is in `Canteen.toc`. Tag releases like `v1.0`, matching what was uploaded.
 - Don't put real names, email addresses or anything about an employer in the code, commits or public pages. The author is `crabbiepants`.
