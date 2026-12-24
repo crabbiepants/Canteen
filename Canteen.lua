@@ -1426,8 +1426,21 @@ local function addTip(frame, title, tip)
     frame:SetScript("OnLeave", hideTip)
 end
 
+-- Puts a long tooltip beside the window, level with what you're pointing at, so it doesn't cover anything.
+local TIP_ROOM = 340 -- about as wide as they get
+
+local function tipBeside(owner)
+    GameTooltip:SetOwner(owner, "ANCHOR_NONE")
+    GameTooltip:ClearAllPoints()
+    if window:GetLeft() >= TIP_ROOM then
+        GameTooltip:SetPoint("TOPRIGHT", owner, "TOPLEFT", window:GetLeft() - owner:GetLeft() - 4, 0)
+    else
+        GameTooltip:SetPoint("TOPLEFT", owner, "TOPRIGHT", window:GetRight() - owner:GetRight() + 4, 0)
+    end
+end
+
 local function showOrder(owner, line)
-    GameTooltip:SetOwner(owner, "ANCHOR_RIGHT")
+    tipBeside(owner)
     GameTooltip:SetText("Order for " .. line.kind:lower())
     addOrder(GameTooltip, line)
     if not db.fewerTips then GameTooltip:AddLine("Click to pick what you don't want used", 0.1, 1, 0.1) end
@@ -1437,7 +1450,7 @@ end
 -- For the icon in the window: the same list as on your action bar.
 local function showWholeOrder(owner, title, macro)
     if not plan[macro] then return end
-    GameTooltip:SetOwner(owner, "ANCHOR_RIGHT")
+    tipBeside(owner)
     GameTooltip:SetText(title)
     addWholeOrder(GameTooltip, plan[macro])
     if not db.fewerTips then GameTooltip:AddLine("Drag this onto an action bar", 0.1, 1, 0.1) end
