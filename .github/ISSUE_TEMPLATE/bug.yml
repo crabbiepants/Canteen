@@ -28,6 +28,7 @@ body:
     id: when
     attributes:
       label: When?
+      multiple: true # so it starts empty, instead of on the first one
       options:
         - Out of combat
         - In combat
@@ -39,6 +40,7 @@ body:
     id: class
     attributes:
       label: Your class
+      multiple: true # so it starts empty, instead of on Druid
       options:
         - Druid
         - Hunter
