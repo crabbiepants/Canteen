@@ -1,0 +1,906 @@
+-- Runs Canteen against a pretend WoW. Reads the real addon, writes nothing.
+local FILE = "Canteen.lua" -- run this from the main folder: lua tests/canteen.lua, then again with MAGE
+local fails, checks = 0, 0
+local realPrint, said = print, {}
+function print(...) said[#said + 1] = table.concat({ ... }, " ") end
+local function check(ok, what) checks = checks + 1 if not ok then fails = fails + 1 realPrint("FAIL: " .. what) end end
+
+local MEAL = "Must remain seated while "
+local ITEMS = {
+    [1710] = { "Greater Healing Potion", 0, 1, "Use: Restores 455 to 585 health." },
+    [929]  = { "Healing Potion", 0, 1, "Use: Restores 280 to 360 health." },
+    [3928] = { "Superior Healing Potion", 0, 1, "Use: Restores 700 to 900 health.", red = "Requires Level 45" },
+    [3827] = { "Mana Potion", 0, 1, "Use: Restores 455 to 585 mana." },
+    [1708] = { "Sweet Nectar", 0, 5, "Use: Restores 1,344 mana over 27 sec.  " .. MEAL .. "drinking." },
+    [8077] = { "Conjured Mineral Water", 0, 5, "Use: Restores 835 mana over 24 sec.  " .. MEAL .. "drinking.", conjured = true },
+    [4594] = { "Rockscale Cod", 0, 5, "Use: Restores 874 health over 27 sec.  " .. MEAL .. "eating." },
+    [3729] = { "Soothing Turtle Bisque", 0, 5, "Use: Restores 1,392 health over 30 sec.  " .. MEAL .. "eating.  If you spend at least 10 seconds eating you will become well fed." },
+    [5512] = { "Minor Healthstone", 0, 8, "Use: Instantly restores 120 life.", conjured = true },
+    [8544] = { "Mageweave Bandage", 0, 7, "Use: Heals 800 damage over 8 sec." },
+    [14529] = { "Runecloth Bandage", 0, 7, "Use: Heals 1360 damage over 8 sec.", red = "Requires First Aid (225)" },
+    [19062] = { "Warsong Gulch Field Ration", 0, 5, "Use: Restores 500 health and 600 mana over 30 sec.  " .. MEAL .. "eating.  Usable only inside Warsong Gulch." },
+    [19068] = { "Warsong Gulch Silk Bandage", 0, 7, "Use: Heals 800 damage over 8 sec.  Usable only inside Warsong Gulch." },
+    [19067] = { "Warsong Gulch Runecloth Bandage", 0, 7, "Use: Heals 1,500 damage over 8 sec.  Usable only inside Warsong Gulch." },
+    [6948] = { "Hearthstone", 15, 0, "Use: Returns you to your home." },
+    [2459] = { "Swiftness Potion", 0, 1, "Use: Increases run speed by 50% for 15 sec." },
+    [20031] = { "Percent Bread", 0, 5, "Use: Restores 50 % of your health over 30 sec.  " .. MEAL .. "eating." },
+    [2589] = { "Linen Cloth", 7, 5 },
+    [5405] = { "Rejuvenation Potion", 0, 1, "Use: Restores 90 to 150 mana and health." },
+}
+
+ITEMS[5513] = { "Mana Jade", 0, 8, "Use: Restores 550 to 650 mana.", conjured = true }
+ITEMS[8078] = { "Conjured Banquet", 0, 5, "Use: Restores 900 health and 900 mana over 24 sec.  " .. MEAL .. "eating.", conjured = true }
+local CLASS = arg[1] or "DRUID"
+function UnitClass() return CLASS, CLASS end
+local TREES = { DRUID = { { 574, "Balance" }, { 134, "Feral Combat" }, { 573, "Restoration" } }, MAGE = { { 237, "Arcane" }, { 8, "Fire" }, { 6, "Frost" } } }
+local spec, points, noConfig = 1, { { 0, 0, 0 }, { 0, 0, 0 } }, false
+C_SpecializationInfo = { GetActiveSpecGroup = function() return spec end, GetCombatConfigIDForSpecGroup = function(g) if not noConfig then return 70 + g end end }
+C_Traits = {
+    GetConfigInfo = function(c) return { ID = c, treeIDs = { 1112 } } end,
+    GetGroupDisplayInfoByTreeID = function() local all = {} for i, tree in ipairs(TREES[CLASS]) do all[i] = { groupID = 900 + i, skillLineID = tree[1], orderIndex = i - 1, displayName = tree[2] } end return all end,
+    GetGroupCurrencyInfo = function(c, ids) local all = {} for i, id in ipairs(ids) do all[#ids + 1 - i] = { traitNodeGroupID = id, currencyInfos = { { spent = points[c - 70][id - 900] } } } end return all end,
+}
+local bag, cooldowns, macros, bars, unloaded = {}, {}, {}, {}, {}
+local combat, instance, now, edits, maxMana, timers = false, 0, 1000, 0, 1500, {}
+
+NUM_TOTAL_EQUIPPED_BAG_SLOTS = 4
+C_Container = {
+    GetContainerNumSlots = function(b) return b == 0 and 16 or 0 end,
+    GetContainerItemInfo = function(b, s) local i = b == 0 and bag[s] return i and { itemID = i[1], stackCount = i[2], iconFileID = 100 + s } or nil end,
+}
+local needs, level = {}, 38
+local textless, textAsked = {}, {} -- items whose Use: text hasn't loaded
+C_Spell = { GetSpellTexture = function(id) return "icon" .. id end, IsSpellDataCached = function(s) return not textless[s / 10] end, RequestLoadSpellData = function(s) textAsked[s] = (textAsked[s] or 0) + 1 end }
+function UnitLevel() return level end
+C_Item = {
+    GetItemInfo = function(id) return ITEMS[id][1], "", 1, 1, needs[id] end,
+    GetItemInfoInstant = function(id) return id, "", "", "", 1, ITEMS[id][2], ITEMS[id][3] end,
+    GetItemNameByID = function(id) if not unloaded[id] then return ITEMS[id][1] end end,
+    RequestLoadItemDataByID = function() end,
+    GetItemSpell = function(id) if ITEMS[id][4] then return "Use", id * 10 end end,
+    GetItemCooldown = function(id) local c = cooldowns[id] if c then return c[1], c[2], 1 end return 0, 0, 1 end,
+}
+local WHITE = { r = 1, g = 1, b = 1 }
+local function tooltipFor(id)
+    local d = ITEMS[id]
+    local lines = { { leftText = d[1], leftColor = WHITE } }
+    if d.conjured then lines[#lines + 1] = { leftText = "Conjured Item", leftColor = WHITE } end
+    if d.red then lines[#lines + 1] = { leftText = d.red, leftColor = { r = 1, g = 0.125, b = 0.125 } } end
+    if d[4] and not textless[id] then lines[#lines + 1] = { leftText = d[4], leftColor = { r = 0, g = 1, b = 0 } } end
+    return { lines = lines }
+end
+C_TooltipInfo = { GetBagItem = function(_, s) return tooltipFor(bag[s][1]) end, GetItemByID = tooltipFor }
+local vendor, prices, stock, money, bought = { 1708, 4594, 1710, 3827, 8544 }, {}, {}, 100000, {}
+function GetMerchantNumItems() return #vendor end
+function GetMerchantItemID(i) return vendor[i] end
+function GetMerchantItemMaxStack(i) return ITEMS[vendor[i] ][3] == 1 and 5 or 20 end
+function GetMoney() return money end
+function GetMoneyString(c) return c .. "c" end
+C_MerchantFrame = { GetItemInfo = function(i)
+    local id = vendor[i]
+    return { name = ITEMS[id][1], texture = id, price = prices[id] or 100, stackCount = ITEMS[id][3] == 5 and 5 or 1, numAvailable = stock[id] or -1,
+        isPurchasable = true, hasExtendedCost = prices[id] == "tokens" }
+end }
+local maxHealth = 1400
+function UnitHealthMax() return maxHealth end
+function UnitPowerMax() return maxMana end
+local PLACES = { [0] = "Kalimdor", [30] = "Alterac Valley", [489] = "Warsong Gulch", [2996] = "Warsong Gulch (Winter)", [529] = "Arathi Basin", [2997] = "Darkspear Islands" }
+function GetInstanceInfo() return PLACES[instance] or "Somewhere", instance ~= 0 and PLACES[instance] and "pvp" or "none", 0, "", 0, 0, false, instance end
+function GetTime() return now end
+function InCombatLockdown() return combat end
+local function find(n) for i, m in ipairs(macros) do if m.name == n then return i, m end end end
+function GetMacroIndexByName(n) return (find(n)) or 0 end
+function GetNumMacros() return #macros, 0 end
+function GetMacroInfo(i) local m = macros[i] return m.name, m.icon, m.body end
+function CreateMacro(n, icon, body) assert(not combat and #n <= 16 and #body <= 255) macros[#macros + 1] = { name = n, icon = icon, body = body } edits = edits + 1 end
+function EditMacro(i, n, icon, body) assert(not combat and #body <= 255) macros[i] = { name = n, icon = icon, body = body } edits = edits + 1 end
+local picked
+function PickupMacro(i) picked = macros[i].name end
+function GetActionInfo(s) if bars[s] then return "macro", 1 end end
+function GetActionText(s) return bars[s] end
+function GetBindingKey(c) if c == "MULTIACTIONBAR3BUTTON6" then return "SHIFT-Z" end end
+C_Timer = { After = function(d, f) timers[#timers + 1] = { now + d, f } end }
+local function tick(seconds)
+    now = now + seconds
+    local due = {}
+    for i = #timers, 1, -1 do if timers[i][1] <= now then table.insert(due, 1, table.remove(timers, i)[2]) end end
+    for _, f in ipairs(due) do f() end
+end
+local function pass(seconds) repeat local s = math.min(seconds, 0.25) tick(s) seconds = seconds - s until seconds <= 0 end
+SlashCmdList, UISpecialFrames, tinsert = {}, {}, table.insert
+function ButtonFrameTemplate_HidePortrait() end
+function ButtonFrameTemplate_HideButtonBar() end
+function ButtonFrameTemplate_HideAttic() end
+
+local widgets, texts = {}, {}
+local function widget(kind)
+    local w = { shown = true, scripts = {}, kind = kind }
+    widgets[#widgets + 1] = w
+    local own = {
+        SetupMenu = function(s, f) s.menu = f s:GenerateMenu() end, GenerateMenu = function(s) s.radios, s.tips, s.text = {}, {}, nil s.menu(s, { CreateRadio = function(_, text, is, set)
+            s.radios[text] = set if is() then assert(not s.text, "two chosen") s.text = text end return { SetTooltip = function(_, f) s.tips[text] = f end } end }) end,
+        SetTexture = function(s, v) s.texture = v end,
+        SetEnabled = function(s, v) assert(type(v) == "boolean") s.enabled = v end,
+        GetFrameLevel = function() return 1 end, GetRight = function(s) return s.right or 500 end, GetLeft = function(s) return s.left or 0 end, IsShown = function(s) return s.shown end, GetStringWidth = function() return 80 end, GetStringHeight = function(s) return 12 + 22 * select(2, s.text:gsub("\n", "")) end, SetSize = function(s, x, y) s.size = { x, y } end,
+        Show = function(s) s.shown = true if s.scripts.OnShow then s.scripts.OnShow(s) end end,
+        Hide = function(s) s.shown = false if s.scripts.OnHide then s.scripts.OnHide(s) end end, SetScript = function(s, n, f) s.scripts[n] = f end,
+        SetPoint = function(s, ...) s.at = { ... } end, GetText = function(s) return s.text end, SetText = function(s, t) s.text = t end, SetVertexColor = function(s, ...) s.tint = { ... } end, SetAlpha = function(s, a) s.alpha = a end, SetChecked = function(s, v) s.checked = v end,
+        IsVisible = function(s) return s.shown end, GetWidth = function() return 36 end, GetEffectiveScale = function() return 1 end,
+        CreateAnimationGroup = function(s) local g = widget() local long = 0 g.CreateAnimation = function() local x = widget()
+            x.SetDuration = function(_, d) long = long + d end x.SetStartDelay = x.SetDuration return x end g.Play = function()
+            if not g.scripts.OnFinished then s.lit_now = true return end
+            g.run = (g.run or 0) + 1 local run = g.run
+            C_Timer.After(long, function() if g.run == run then g.scripts.OnFinished(g) end end)
+        end g.Stop = function() s.lit_now = false g.run = (g.run or 0) + 1 end return g end,
+        CreateFontString = function() local t = widget() texts[#texts + 1] = t return t end, CreateTexture = function(s) s.made = widget() return s.made end,
+    }
+    own.SetShown = function(s, v) if v then s:Show() else s:Hide() end end
+    return setmetatable(w, { __index = function(t, k)
+        if own[k] then return own[k] end
+        if k == "Inset" or k == "Text" then local i = widget() rawset(t, k, i) return i end
+        if type(k) == "string" and k:match("^%u") then return function() end end
+    end })
+end
+UIParent, GameTooltip = widget(), widget()
+local tabNow function PanelTemplates_SetNumTabs(w, n) assert(#w.Tabs == n) end function PanelTemplates_SetTab(w, id) tabNow = id end
+local wellFed, hidden = false, false
+C_Secrets = { ShouldAurasBeSecret = function() return hidden end }
+C_UnitAuras = { GetAuraDataBySpellName = function(unit, name, filter) assert(unit == "player" and filter == "HELPFUL" and not combat) if name == "Well Fed" and wellFed then return { expirationTime = type(wellFed) == "number" and wellFed or nil } end end }
+local firstAid, opened = true, 0
+function GetProfessions() return nil, 3, nil, nil, 5, firstAid and 6 or nil end
+function GetProfessionInfo(i) return "x", 1, 1, 1, 1, 1, ({ [3] = 393, [5] = 185, [6] = 129 })[i] end
+C_TradeSkillUI = { OpenTradeSkill = function(id) assert(id == 129 and not combat) opened = opened + 1 end }
+local asking
+StaticPopupDialogs, YES, NO = {}, "Yes", "No"
+function StaticPopup_Show(name) asking = StaticPopupDialogs[name] end
+PowerBarColor = { MANA = { r = 0, g = 0, b = 1 }, ENERGY = { r = 1, g = 1, b = 0 } }
+local barTip
+function hooksecurefunc(t, name, f) assert(t == GameTooltip and name == "SetAction") barTip = f end
+local resting = false
+function IsResting() return resting end
+local watcher
+GameMenuFrame = widget() GameMenuFrame.shown = false
+function ShowUIPanel(w) w:Show() end
+function HideUIPanel(w) assert(not combat, "blocked in combat") w:Hide() end
+local loads = 0
+C_AddOns = { GetAddOnMetadata = function(name, field) return name == "Canteen" and field == "Version" and "1.0" end, LoadAddOn = function() loads = loads + 1 QuickKeybindFrame = widget() QuickKeybindFrame.shown = false
+    QuickKeybindFrame.HookScript = function(w, n, f) w.scripts[n] = function() if optionsWait == 0 then SettingsPanel:Show() else C_Timer.After(optionsWait, function() SettingsPanel:Show() end) end f() end end end } -- Blizzard opens Options inside its own OnHide, before ours
+SettingsPanel, optionsWait = widget(), 0 SettingsPanel.shown = false
+SettingsPanel.Close = function(w, skip) assert(not combat, "blocked in combat") w:Hide() if not skip then GameMenuFrame:Show() end end
+MerchantFrame = widget()
+function CreateFrame(kind, name) local w = widget(kind) watcher = watcher or w if name then _G[name] = w end return w end
+
+assert(loadfile(FILE))("Canteen", {})
+local function fire(event, ...) watcher.scripts.OnEvent(watcher, event, ...) end
+local function body(which) local _, m = find("Canteen " .. which) return m and m.body end
+local function want(which, text, why) check(body(which) == text, why .. "\n  wanted: " .. text:gsub("\n", " | ") .. "\n  got:    " .. tostring(body(which)):gsub("\n", " | ")) end
+local function bags(...) bag = {} for i, id in ipairs({ ... }) do bag[i] = { id, 5 } end fire("BAG_UPDATE_DELAYED") pass(1) end
+local TIP = "#showtooltip\n"
+
+-- Choices that are gone go back to healthstone or gem first. The ones that stay are kept.
+for old, new in pairs({ ["potion-stone"] = "stone-potion", potion = "stone-potion", stone = "stone" }) do CanteenDB = { healWith = old } fire("PLAYER_LOGIN") pass(3) check(CanteenDB.healWith == new, "heal with " .. old) end
+for old, new in pairs({ ["potion-gem"] = "gem-potion", potion = "gem-potion", gem = "gem" }) do CanteenDB = { manaWith = old } fire("PLAYER_LOGIN") pass(3) check(CanteenDB.manaWith == new, "mana from " .. old) end
+-- An old 0 becomes unchecked, with the usual number back.
+CanteenDB = { lowFood = 0, lowWater = 9 } fire("PLAYER_LOGIN") pass(3)
+check(CanteenDB.lowFood == 20 and CanteenDB.lowFoodOn == false and CanteenDB.lowWater == 9 and CanteenDB.lowWaterOn == true, "old 0")
+-- Login with nothing, then with real items. An older "never" carries over.
+CanteenDB = { reminder = "never" } fire("PLAYER_LOGIN") pass(3)
+check(CanteenDB.lowBanner == false and CanteenDB.reminder == nil, "old never")
+CanteenDB = { reminder = "always" } fire("PLAYER_LOGIN") pass(3) check(CanteenDB.lowBanner == true, "old any time")
+for i, old in ipairs({ { remindTown = true, remindAnywhere = false, remindVendor = true, vendorLevel = true, vendorLow = false, bannerLocked = true, shine = false }, { remindTown = false, remindAnywhere = true }, { remindTown = false, remindAnywhere = false, remindVendor = true }, { lowBanner = false, remindTown = true } }) do
+    CanteenDB = old fire("PLAYER_LOGIN") pass(3) check(CanteenDB.lowBanner == (i < 3), "from 1.0, number " .. i)
+    for _, k in ipairs({ "remindTown", "remindAnywhere", "remindVendor", "vendorLevel", "vendorLow", "bannerLocked", "shine" }) do check(CanteenDB[k] == nil, "cleaned up: " .. k) end
+end
+-- Macros from the addon's first name are renamed where they are.
+CanteenDB, macros = nil, { { name = "Other", icon = "", body = "x" }, { name = "Pantry Health", icon = "", body = "old" } } fire("PLAYER_LOGIN") pass(3)
+check(CanteenDB.lowBanner == false, "no banner to start with")
+check(find("Canteen Health") == 2 and not find("Pantry Health") and #macros == 4 and macros[1].body == "x", "old macros renamed in place")
+said = {} fire("PLAYER_LOGIN") pass(3) check(#said == 0, "no welcome the second time")
+CanteenDB, macros = nil, {}
+fire("PLAYER_LOGIN") pass(3)
+check(#said == 1 and said[1] == "|cffff7d0aCanteen 1.0:|r Drag the buttons to your bars. To open the window again later, type /canteen.", "welcome: " .. tostring(said[1]))
+check(CanteenFrame.shown and CanteenDB.isNew == nil, "opens by itself the first time") CanteenFrame:Hide()
+fire("PLAYER_LOGIN") pass(3) check(not CanteenFrame.shown, "but not the next time")
+CanteenDB = nil combat = true fire("PLAYER_LOGIN") pass(3) check(not CanteenFrame.shown and CanteenDB.isNew, "waits in combat")
+combat = false fire("PLAYER_REGEN_ENABLED") pass(1) check(CanteenFrame.shown and CanteenDB.isNew == nil, "opens after it") CanteenFrame:Hide() pass(1)
+check(#macros == 3, "three macros after login")
+want("Mana", "#showtooltip", "empty bags")
+bags(6948, 2589, 2459, 1710, 929, 3928, 3827, 1708, 4594, 3729, 5512, 8544, 14529, 19067)
+want("Mana", TIP .. "/use [combat] item:3827\n/use [nocombat] item:1708", "mana")
+want("Health", TIP .. "/castsequence [combat] reset=combat item:5512, item:1710\n/use [nocombat] item:4594", "health: plain food, stone first, no red potion")
+want("Bandage", TIP .. "/use [nochanneling,@player] item:8544", "bandage: not the red or Warsong one")
+
+-- Nothing is rewritten when nothing changed.
+local before = edits
+fire("BAG_UPDATE_DELAYED") pass(1)
+check(edits == before, "an unchanged bag rewrote a macro")
+
+-- Conjured first, Warsong bandage inside Warsong, buff food only, unusual wording.
+bags(1708, 8077) want("Mana", TIP .. "/use [nocombat] item:8077", "conjured water first")
+instance = 489 fire("PLAYER_ENTERING_WORLD") bags(8544, 19067) want("Bandage", TIP .. "/use [nochanneling,@player] item:19067", "Warsong bandage")
+bags(8544, 19068) want("Bandage", TIP .. "/use [nochanneling,@player] item:19068", "a tie goes to the battleground one")
+do local was = instance -- battleground supplies, by what their descriptions say
+    local function there(place) instance = place fire("PLAYER_ENTERING_WORLD") end
+    for place, name in pairs({ [489] = "Warsong Gulch", [2996] = "Warsong Gulch", [529] = "Arathi Basin", [2997] = "Darkspear Islands", [30] = "Alterac Valley" }) do
+        ITEMS[9101] = { "Their Bandage", 0, 7, place == 30 and "Use: Heals 1384 damage over 8 sec." or "Use: Heals 1384 damage over 8 sec. Usable only inside " .. name .. ".", red = place == 30 and nil }
+        ITEMS[9102] = { "Their Ration", 0, 5, "Use: Restores 700 health and 900 mana over 30 sec. " .. MEAL .. "eating. Usable only inside " .. name .. "." }
+        ITEMS[9103] = { "Their Draught", 0, 1, "Use: Restores 700 to 900 health. This item may only be used in PvP Battlegrounds." }
+        there(place) bags(4594, 9102) want("Health", TIP .. "/use [nocombat] item:9102", "rations first in " .. name) bags(8544, 9101) want("Bandage", TIP .. "/use [nochanneling,@player] item:9101", "their bandage in " .. name)
+        bags(9103) want("Health", TIP .. "/use [combat] item:9103", "a draught in " .. name)
+        there(place == 529 and 489 or 529) bags(4594, 9102) want("Health", TIP .. "/use [nocombat] item:4594", "not in another battleground")
+        there(0) bags(4594, 9102) want("Health", TIP .. "/use [nocombat] item:4594", "not outside") bags(9103, 1710) want("Health", TIP .. "/use [combat] item:1710", "no draughts outside")
+    end
+    ITEMS[9101] = { "Alterac Heavy Runecloth Bandage", 0, 7, "Use: Heals 2504 damage over 8 sec.", red = "\"May only be used in Alterac Valley.\"" }
+    -- Filed under "Other", and amounts with decimals.
+    ITEMS[9104], ITEMS[9105] = { "Combat Healing Potion", 0, 8, "Use: Restores 875 to 1125 health." }, { "Dense Runecloth Bandage", 0, 8, "Use: Heals 3400 damage over 8 sec." }
+    ITEMS[9106], ITEMS[9107] = { "Weak Tea", 0, 5, "Use: Restores 191.5 mana over 18 sec.  " .. MEAL .. "drinking." }, { "Root Tea", 0, 5, "Use: Restores 1679.4 mana over 27 sec.  " .. MEAL .. "drinking." }
+    bags(9104) want("Health", TIP .. "/use [combat] item:9104", "a potion by name") bags(8544, 9105) want("Bandage", TIP .. "/use [nochanneling,@player] item:9105", "a bandage by name")
+    bags(9106, 9107) want("Mana", TIP .. "/use [nocombat] item:9107", "decimals") bags(1708, 9107) want("Mana", TIP .. "/use [nocombat] item:9107", "1679.4 beats 1344")
+    for id = 9101, 9107 do ITEMS[id] = nil end there(was)
+end
+bags(19067, 19068) want("Bandage", TIP .. "/use [nochanneling,@player] item:19067", "otherwise the strongest")
+do local was = instance bags(4594, 8077, 19062) want("Health", TIP .. "/use [nocombat] item:19062", "weaker rations first in there") want("Mana", TIP .. "/use [nocombat] item:19062", "even before conjured")
+    instance = 0 fire("PLAYER_ENTERING_WORLD") bags(4594, 8077, 19062, 8544, 19068) want("Health", TIP .. "/use [nocombat] item:4594", "but not outside") want("Mana", TIP .. "/use [nocombat] item:8077", "conjured again outside")
+    want("Bandage", TIP .. "/use [nochanneling,@player] item:8544", "and the usual bandage") instance = was fire("PLAYER_ENTERING_WORLD") pass(1) end
+instance = 0 fire("PLAYER_ENTERING_WORLD") pass(1) want("Bandage", TIP .. "/use [nochanneling,@player] item:8544", "back outside")
+bags(3729, 1710) want("Health", TIP .. "/use [combat] item:1710", "buff food is left alone, and a potion is never used at rest")
+bags(4594, 20031) want("Health", TIP .. "/use [nocombat] item:4594", "874 beats 50% of 1400")
+bags(5405) want("Health", TIP .. "/use [combat] item:5405", "potion that restores both") want("Mana", TIP .. "/use [combat] item:5405", "potion that restores both")
+
+-- Potions: the strongest that fits your health or mana bar, or the smallest if none does.
+ITEMS[13446] = { "Major Healing Potion", 0, 1, "Use: Restores 1050 to 1750 health." }
+ITEMS[2455] = { "Minor Mana Potion", 0, 1, "Use: Restores 140 to 180 mana." }
+for _, t in ipairs({ { 5000, 13446 }, { 1400, 13446 }, { 1399, 1710 }, { 520, 1710 }, { 519, 929 }, { 200, 929 } }) do
+    maxHealth = t[1] bags(1710, 13446, 929) want("Health", TIP .. "/use [combat] item:" .. t[2], "potion with " .. t[1] .. " health")
+    bags(929, 13446, 1710) want("Health", TIP .. "/use [combat] item:" .. t[2], "same in another bag order")
+end
+maxHealth = 1400
+bags(2455, 3827) want("Mana", TIP .. "/use [combat] item:3827", "mana potion fits")
+maxMana = 400 bags(2455, 3827) want("Mana", TIP .. "/use [combat] item:2455", "mana potion too big") maxMana = 1500
+
+-- Running out: the next best takes over, but only after combat.
+bags(1710, 929) want("Health", TIP .. "/use [combat] item:1710", "best first")
+combat = true bag = { { 929, 5 } } fire("BAG_UPDATE_DELAYED") pass(1) want("Health", TIP .. "/use [combat] item:1710", "locked in combat")
+combat = false fire("PLAYER_REGEN_ENABLED") pass(1) want("Health", TIP .. "/use [combat] item:929", "next best after combat")
+bags(8077, 1708) bags(1708) want("Mana", TIP .. "/use [nocombat] item:1708", "next best water")
+
+-- Cooldown: the stone goes second, then first again when it's ready.
+cooldowns[5512] = { now, 120 }
+bags(5512, 1710) want("Health", TIP .. "/castsequence [combat] reset=combat item:1710, item:5512", "stone on cooldown")
+pass(125) pass(1) want("Health", TIP .. "/castsequence [combat] reset=combat item:5512, item:1710", "stone ready again")
+
+-- Combat: nothing changes until it ends.
+combat = true
+bag = { { 1710, 1 } } fire("BAG_UPDATE_DELAYED") pass(1)
+combat = false fire("PLAYER_REGEN_ENABLED") pass(1)
+want("Health", TIP .. "/use [combat] item:1710", "after combat")
+
+-- The macro window being open holds changes back until it closes.
+MacroFrame = widget() bags(929) want("Health", TIP .. "/use [combat] item:1710", "macro window open")
+MacroFrame:Hide() pass(3) want("Health", TIP .. "/use [combat] item:929", "macro window closed")
+
+-- An item the game hasn't loaded yet.
+do local real, reads = C_TooltipInfo.GetBagItem, 0 -- descriptions are read once, and only supplies again
+    C_TooltipInfo.GetBagItem = function(...) reads = reads + 1 return real(...) end
+    ITEMS[9110], ITEMS[9111] = { "Odd Gadget", 0, 8, "Use: Makes a noise." }, { "New Patch Pie", 0, 5, "Use: Restores 9000 health over 30 sec.  " .. MEAL .. "eating." }
+    fire("PLAYER_ENTERING_WORLD") reads = 0 bags(4594, 9110) pass(1) check(reads == 2, "each read once: " .. reads)
+    reads = 0 bags(4594, 9110) pass(1) check(reads == 0, "not again for a bag change: " .. reads)
+    fire("SKILL_LINES_CHANGED") pass(1) check(reads == 1, "only the food after a skill point: " .. reads)
+    bags(4594, 9111) want("Health", TIP .. "/use [nocombat] item:9111", "an item it has never heard of")
+    C_TooltipInfo.GetBagItem = real ITEMS[9110], ITEMS[9111] = nil, nil
+end
+unloaded[4594] = true fire("PLAYER_LEVEL_UP") bags(4594) want("Health", "#showtooltip", "not loaded")
+unloaded[4594] = nil fire("ITEM_DATA_LOAD_RESULT", 4594, true) pass(1) want("Health", TIP .. "/use [nocombat] item:4594", "loaded")
+
+-- Window: every control, by its label.
+bags(1710, 929, 3827, 1708, 4594, 3729, 5512, 8544)
+bars[30] = "Canteen Health"
+SlashCmdList.CANTEEN("") pass(1)
+local all = CanteenFrame.sections
+local eatS, drinkS, wrapS = all[1], all[2], all[3]
+local function row(setting) -- the row with this setting
+    for _, s in ipairs(all) do for _, r in ipairs(s.settings) do
+        if r.data.check == setting or r.data.number == setting then return r end
+        for _, c in ipairs(r.data.choices or {}) do if c[2][setting] ~= nil then return r end end
+    end end
+    error("no such setting: " .. setting)
+end
+local function pick(setting, value)
+    local r = row(setting)
+    for _, c in ipairs(r.data.choices) do if c[2][setting] == value then r.dropdown.radios[c[1]]() pass(0) check(r.dropdown.text == c[1], setting .. " shows its new choice at once") return end end
+    error("no such choice: " .. setting .. " " .. tostring(value))
+end
+local function click(setting, value) pick(setting, value) pass(1) end
+local function when(want)
+    local c = row("lowBanner").check
+    if CanteenDB.lowBanner ~= want then c.scripts.OnClick(c) end
+    check(CanteenDB.lowBanner == want and c.checked == want, "the banner's check box")
+    pass(1)
+end
+local function status(section, want, why)
+    local t = {}
+    for _, r in ipairs(section.rows) do if r.what.text ~= "" then t[#t + 1] = (r.when.text .. " " .. r.what.text):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("%s+", " ") end end
+    local got = table.concat(t, " / "):gsub("%s+", " ")
+    check(got == want, (why or "status") .. "\n  wanted: " .. want .. "\n  got:    " .. got)
+end
+local EAT, WATER = "\n/use [nocombat] item:4594", "\n/use [nocombat] item:1708"
+
+for _, w in ipairs(widgets) do
+    if w.at and w.at[1] == "LEFT" and w.at[3] == "TOPLEFT" and w ~= CanteenFrame.fewer and w ~= CanteenFrame.reset then
+        check(w.at[4] == 68 or w.at[4] == ({ Health = 90, Mana = 262, Bandage = 427, Food = 90, ["Healing potions"] = 90, Water = 262, ["Mana potions"] = 262, Bandages = 427 })[w.text] or w == all[5].heads[2].icon and w.at[4] == 240 or w.at[4] == 190 or w.at[4] == 405, "off the grid at " .. tostring(w.at[4])) check((w.at[5] + 22) % 20 == 0 or w.at[5] == -13, "off its line at " .. w.at[5]) end
+end
+local tipTitle, tipText
+do -- the tabs
+    local pages = CanteenFrame.pages
+    check(tabNow == 1 and pages[1].shown and not pages[2].shown, "starts on the buttons")
+    CanteenFrame.Tabs[2].scripts.OnClick() check(tabNow == 2 and pages[2].shown and not pages[1].shown, "the other tab")
+    CanteenFrame.Tabs[1].scripts.OnClick() check(tabNow == 1 and pages[1].shown, "and back")
+    do local was for i, h in ipairs(all[5].heads) do was = all[i].icon.texture check(was ~= nil and h.icon.texture == was, "same icon as its button " .. i) end end
+    local function y(i) return all[5].settings[i].frame.at[3] end check(y(1) == y(3) and y(3) == y(5) and y(2) == y(4) and y(2) == y(1) - 26, "three columns, two rows")
+    for i = 1, 5 do local s = all[i] local last = s.settings[#s.settings].frame.at[3] check(last - 26 >= -440 + 8, "fits in the window: " .. last) end
+end
+GameTooltip.SetText = function(_, t) tipTitle, tipText = t, nil end
+GameTooltip.AddLine = function(_, t) tipText = t end
+local listed = {}
+function BreakUpLargeNumbers(n) return (tostring(n):gsub("(%d)(%d%d%d)$", "%1,%2")) end
+GameTooltip.AddDoubleLine = function(_, l, r) listed[#listed + 1] = l:gsub("|T.-|t ", "") .. " = " .. r end
+local tips, seen = 0, {}
+for _, w in ipairs(widgets) do
+    if w.scripts.OnEnter and w.kind ~= "Frame" or w.scripts.OnEnter and w.item == nil and w.shown then
+        tipTitle, tipText = nil, nil
+        w.scripts.OnEnter(w) w.scripts.OnLeave(w)
+        if tipTitle then
+            tips = tips + 1
+            check(tipTitle == "Keybind" and not w.shown or type(tipText) == "string" and #tipText > 10, "no description for " .. tipTitle) -- a hidden key button has none
+            check(not tipTitle:find(":", 1, true), "colon in " .. tipTitle)
+        end
+    end
+end
+check(tips == 2 + 3 + 3 + 6 + 4 + 2 + 1 + 5 * 2, "2 at the top, 3 icons, 3 keys, 6 info icons, 4 dropdowns, 2 buttons, 1 check, 5 numbers with checks, got " .. tips)
+local function order(section, i) local h = section.rows[i].hover listed = {} h.scripts.OnEnter(h) h.scripts.OnLeave(h) return h.shown and table.concat(listed, " / ") end
+is_order = order
+do
+    local first, r = {}, CanteenFrame.reset
+    for k, v in pairs(CanteenDB) do first[k] = v end
+    CanteenDB.lowWater, CanteenDB.lowBanner, CanteenDB.eatFight, CanteenDB.fewerTips, CanteenDB.bannerSpot = 540, true, "none", true, { "TOP", "TOP", 5, 5 }
+    local carried = CanteenDB.carried
+    r.scripts.OnClick(r) check(asking and asking.button1 == "Yes" and CanteenDB.lowWater == 540, "asks first")
+    asking.OnAccept() pass(1)
+    for k, v in pairs({ buffFood = "never", eatFight = "healing", drinkFight = "mana", healWith = "stone-potion", manaWith = "gem-potion", bandageOn = "me", lowBanner = false,
+        fewerTips = false, lowFood = 20, lowWater = 20, lowHealing = 5, lowMana = 5, lowBandage = 10, lowFoodOn = true, lowWaterOn = true,
+        lowHealingOn = true, lowManaOn = true, lowBandageOn = true }) do check(CanteenDB[k] == v, "back to its default: " .. k) end
+    check(CanteenDB.bannerSpot == nil and CanteenDB.carried == carried and CanteenFrame.fewer.checked == false, "the banner's spot too, but not what you've carried")
+    for k, v in pairs(first) do CanteenDB[k] = v end fire("BAG_UPDATE_DELAYED") pass(1)
+end
+do
+    local fewer = CanteenFrame.fewer
+    check(CanteenDB.fewerTips == false and fewer.checked == false, "all tooltips to start with")
+    local function tip(w) tipTitle, tipText = nil, nil w.scripts.OnEnter(w) w.scripts.OnLeave(w) return tipTitle end
+    local answer, info, key = eatS.settings[1].hover, CanteenFrame.sections[4].info, eatS.keyButton
+    check(tip(answer) and tip(info) and tip(key), "all there")
+    fewer.scripts.OnClick(fewer) check(CanteenDB.fewerTips == true and fewer.checked == true, "checked")
+    check(not tip(answer) and not tip(key), "explanations are gone")
+    for i, s in ipairs(CanteenFrame.sections) do check(s.info.shown == false, "no info icon " .. i) end check(not tip(fewer), "its own goes too")
+    tipText = nil check(order(eatS, 1) == "1.  Rockscale Cod (5) = 874 health" and tipText == nil, "the order stays, without the notes")
+    fewer.scripts.OnClick(fewer) check(CanteenDB.fewerTips == false and tip(answer) and info.shown and CanteenFrame.sections[1].info.shown and tip(info), "and back")
+end
+tipText = nil order(eatS, 1) order(eatS, 3) check(tipText == "Click to pick what you don't want used", "the list, and that you can click") tipText = nil CanteenDB.fewerTips = true order(eatS, 1) CanteenDB.fewerTips = false check(tipText == nil, "just the list with fewer tooltips")
+do -- the (i) icons explain the order
+    local function says(i) local w = CanteenFrame.sections[i].info w.scripts.OnEnter(w) w.scripts.OnLeave(w) return tipText end
+    local function has(i, t) return says(i):find(t, 1, true) ~= nil end
+    local buff, fight, with = CanteenDB.buffFood, CanteenDB.eatFight, CanteenDB.healWith
+    CanteenDB.buffFood, CanteenDB.eatFight, CanteenDB.healWith = "never", "healing", "stone-potion"
+    check(has(1, "Food: conjured goes first, then whatever restores the most health.") and has(1, "full health go last") and has(1, "moves on to the next"), says(1))
+    CanteenDB.buffFood = "unfed" check(has(1, "by your buff order. After that, conjured goes first, then whatever"), says(1))
+    CanteenDB.healWith = "stone" check(not has(1, "potions"), "no potions, nothing about them")
+    CanteenDB.eatFight = "none" check(not has(1, "potions"), says(1))
+    CanteenDB.buffFood, CanteenDB.eatFight, CanteenDB.healWith = buff, fight, with
+    local was = instance instance = 489 check(has(1, "battleground food goes first, then conjured, then whatever") and has(2, "Water: battleground water goes first"), says(1)) instance = was
+    check(has(2, "Water: conjured goes first") and has(2, "full mana go last"), says(2)) check(has(3, "strongest goes first") and has(3, "moves on"), says(3))
+end
+for i, text in ipairs({ "1.  Rockscale Cod (5) = 874 health", "1.  Minor Healthstone (5) = 120 health", "1.  Greater Healing Potion (5) = 520 health / 2.  Healing Potion (5) = 320 health" }) do
+    check(order(eatS, i) == text, "order on line " .. i .. ": " .. tostring(order(eatS, i)))
+end
+check(not drinkS.rows[3].hover.shown, "an empty line has no tooltip")
+bags(1708) check(not eatS.rows[1].hover.shown and drinkS.rows[1].hover.item.id == 1708, "a missing item has no tooltip")
+bags(1710, 929, 3827, 1708, 4594, 3729, 5512, 8544)
+local function iconTip(section, want)
+    for _, w in ipairs(widgets) do
+        if w.kind == "Button" and w.scripts.OnEnter and w.made == section.icon then
+            local old = GameTooltip.AddLine
+            listed = {} GameTooltip.AddLine = function(_, t) listed[#listed + 1] = t:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "") end
+            w.scripts.OnEnter(w) GameTooltip.AddLine = old
+            local got = table.concat(listed, " / ") check(got == want, "icon tip\n  wanted: " .. want .. "\n  got:    " .. got) return
+        end
+    end
+    error("no icon")
+end
+if CLASS == "DRUID" then
+    local FOOD, STONE = "Out of combat:  Food / 1.  Rockscale Cod (5) = 874 health / ", "In combat:  Healthstone / 1.  Minor Healthstone (5) = 120 health / "
+    local DRAG = "Drag this onto an action bar"
+    iconTip(eatS, FOOD .. STONE .. "Next press:  Healing potion / 1.  Greater Healing Potion (5) = 520 health / 2.  Healing Potion (5) = 320 health / " .. DRAG)
+    click("healWith", "stone") iconTip(eatS, FOOD .. STONE .. DRAG) click("healWith", "stone-potion")
+    click("eatFight", "none") iconTip(eatS, FOOD .. "In combat:  nothing / " .. DRAG)
+    CanteenDB.fewerTips = true iconTip(eatS, FOOD .. "In combat:  nothing") CanteenDB.fewerTips = false click("eatFight", "healing")
+    iconTip(drinkS, "Out of combat:  Water / 1.  Sweet Nectar (5) = 1,344 mana / In combat:  Mana potion / 1.  Mana Potion (5) = 520 mana / " .. DRAG) iconTip(wrapS, "Any time:  Bandage / 1.  Mageweave Bandage (5) = 800 health / " .. DRAG)
+end
+-- Mages.
+if CLASS == "MAGE" then
+    bags(8077, 1708, 5513, 3827)
+    status(drinkS, "Out of combat: Best water: Conjured Mineral Water (5) / In combat: Best mana gem: Mana Jade (5) / Next press: Best mana potion: Mana Potion (5)")
+   
+    check(CanteenDB.buffOrder == nil, "nothing is saved until you change it")
+    click("manaWith", "gem") want("Mana", TIP .. "/use [combat] item:5513\n/use [nocombat] item:8077", "gem only")
+    bags(8077, 3827) status(drinkS, "Out of combat: Best water: Conjured Mineral Water (5) / In combat: Mana gem: none in your bags")
+    click("drinkFight", "none")
+    realPrint(("mage, %d checks: %s"):format(checks, fails == 0 and "ALL PASSED" or fails .. " FAILED"))
+    os.exit(fails)
+end
+bags(1708, 5513) check(not body("Mana"):find("5513"), "only mages use gems")
+bags(1710, 929, 3827, 1708, 4594, 3729, 5512, 8544)
+-- Separate buttons.
+
+for i, title in pairs({ [4] = "Low supplies banner", [5] = "How many I like to carry", [6] = "Don't Use" }) do
+    tipTitle, tipText = nil, nil all[i].info.scripts.OnEnter(all[i].info) check(tipTitle == title and #tipText > 40, "info: " .. title)
+end
+check(eatS.missing.text == "" and eatS.keyButton.shown and eatS.keyButton.text == "Key: Shift+Z" and not drinkS.keyButton.shown and drinkS.missing.text:find("Drag", 1, true), "keys")
+status(eatS, "Out of combat: Best food: Rockscale Cod (5) / In combat: Best healthstone: Minor Healthstone (5) / Next press: Best healing potion: Greater Healing Potion (5)")
+bars[30] = "Canteen Mana" fire("ACTIONBAR_SLOT_CHANGED", 30) pass(0)
+check(drinkS.missing.text == "" and drinkS.keyButton.text == "Key: Shift+Z" and drinkS.keyButton.shown and not eatS.keyButton.shown and eatS.missing.text:find("Drag", 1, true), "key follows a drag at once")
+bars[30], bars[31] = nil, "Canteen Mana" fire("ACTIONBAR_SLOT_CHANGED", 30) pass(0)
+check(drinkS.missing.text == "" and drinkS.keyButton.shown and drinkS.keyButton.text == "Set a key", "on a bar without a key")
+local function keyTip(s) s.keyButton.scripts.OnEnter(s.keyButton) return tipText end
+check(keyTip(drinkS):find("Action Bar 4, button 7", 1, true), "says where: " .. keyTip(drinkS))
+bars[31] = nil bars[4] = "Canteen Mana" fire("ACTIONBAR_SLOT_CHANGED", 4) pass(0) check(keyTip(drinkS):find("Action Bar 1, button 4", 1, true), "main bar: " .. keyTip(drinkS))
+bars[4] = nil bars[30] = "Canteen Mana" fire("ACTIONBAR_SLOT_CHANGED", 30) pass(0) check(keyTip(drinkS):find("Press Shift+Z or click", 1, true), "with a key")
+bars[30], bars[31] = nil, "Canteen Mana" fire("ACTIONBAR_SLOT_CHANGED", 30) pass(0)
+click("healWith", "stone") want("Health", TIP .. "/use [combat] item:5512" .. EAT, "stone only")
+
+click("eatFight", "none") want("Health", TIP .. EAT:sub(2), "nothing in a fight")
+
+status(eatS, "Out of combat: Best food: Rockscale Cod (5) / In combat: nothing")
+click("drinkFight", "none") want("Mana", TIP .. WATER:sub(2), "water only")
+
+-- A setting left over from the one-button version changes nothing.
+CanteenDB.together, CanteenDB.oneFight = true, "mana"
+click("eatFight", "healing") click("healWith", "stone-potion") click("drinkFight", "mana")
+bags(1708, 1710, 3827, 4594)
+want("Health", TIP .. "/use [combat] item:1710" .. EAT, "health stays on its own") want("Mana", TIP .. "/use [combat] item:3827" .. WATER, "mana stays on its own")
+status(eatS, "Out of combat: Best food: Rockscale Cod (5) / In combat: Best healing potion: Greater Healing Potion (5) / Healthstone: none in your bags")
+do -- what's next when the best one runs out
+    ITEMS[4602], ITEMS[4536] = { "Weak Melon", 0, 5, "Use: Restores 552 health over 24 sec.  " .. MEAL .. "eating." }, { "Apple", 0, 5, "Use: Restores 61 health over 18 sec.  " .. MEAL .. "eating." }
+    local function first(s) return (s.rows[1].what.text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("%s+", " ")) end
+    ITEMS[4602][1] = "Melon" bags(4536, 4594, 4602) check(first(eatS) == "Best food: Rockscale Cod (5)", "just the best on the line: " .. first(eatS))
+    check(is_order(eatS, 1) == "1.  Rockscale Cod (5) = 874 health / 2.  Melon (5) = 552 health / 3.  Apple (5) = 61 health", "the whole order: " .. tostring(is_order(eatS, 1)))
+    bags(929, 1710) check(is_order(eatS, 2) == false or is_order(eatS, 3) == "1.  Greater Healing Potion (5) = 520 health / 2.  Healing Potion (5) = 320 health"
+        or is_order(eatS, 2) == "1.  Greater Healing Potion (5) = 520 health / 2.  Healing Potion (5) = 320 health", "potions too: " .. tostring(is_order(eatS, 2)))
+    bags(4536, 4602) check(first(eatS) == "Best food: Melon (5)", "moves up when the best runs out")
+    ITEMS[4602], ITEMS[4536] = nil, nil
+end
+bags(1708, 3729) status(eatS, "Out of combat: Food: only buff food, so it's skipped / In combat: Healthstone: none in your bags / Healing potion: none in your bags")
+do -- only when not Well Fed
+    ITEMS[21072] = { "Smoked Sagefish", 0, 5, "Use: Restores 2,000 health over 21 sec.  " .. MEAL .. "eating.  Also increases your Stamina by 10 for 10 min." }
+    local function aura(on) wellFed = on fire("UNIT_AURA", "player") pass(1) end
+    local plainFood, buffFood = TIP .. "/use [nocombat] item:4594", TIP .. "/use [nocombat] item:3729"
+    bags(4594, 3729, 21072) want("Health", plainFood, "never: plain food")
+    click("buffFood", "unfed") want("Health", buffFood, "not Well Fed: buff food")
+    check(is_order(eatS, 1) == "1.  Soothing Turtle Bisque (5) = 1,392 health / 2.  Rockscale Cod (5) = 874 health", "in that order, without other bonuses: " .. tostring(is_order(eatS, 1)))
+    aura(true) want("Health", plainFood, "Well Fed: plain food") local n = edits fire("UNIT_AURA", "player") pass(1) check(edits == n, "other buffs change nothing")
+    aura(false) want("Health", buffFood, "worn off: buff food again")
+    combat = true aura(true) want("Health", buffFood, "not during a fight") combat = false fire("PLAYER_REGEN_ENABLED") pass(1) want("Health", plainFood, "but right after")
+    aura(false) hidden = true fire("UNIT_AURA", "player") pass(1) want("Health", plainFood, "saved when the game hides buffs") hidden = false aura(false) want("Health", buffFood, "back")
+    bags(8078, 3729) want("Health", buffFood, "before conjured too") aura(true) want("Health", TIP .. "/use [nocombat] item:8078", "then conjured")
+    bags(3729) check(eatS.rows[1].what.text:find("only buff food", 1, true), "nothing else to eat") aura(false) want("Health", buffFood, "until it wears off")
+    -- Which bonus goes first, with the game's real wording.
+    local function food(id, name, health, gain) ITEMS[id] = { name, 0, 5, "Use: Restores " .. health .. " health over 24 sec.  " .. MEAL .. "eating. If you spend at least 10 sec eating, you will become well fed and gain " .. gain .. " for 15 min. Additionally, experience gained from kills is increased by 5%." } end
+    food(9001, "Halibut", 1673, "18 Fishing Skill") food(9002, "Bisque", 665, "5 Stamina") food(9003, "Steak", 600, "25 Strength and 10 Stamina") food(9004, "Squid", 900, "1% Critical Strike chance") food(9005, "Lollipop", 73, "2 Stamina and Spirit") food(9006, "Stew", 2000, "15% movement speed while in Westfall")
+    bags(9001, 9002, 9003, 9004, 9005, 9006, 4594)
+    local function eats(id, why) want("Health", TIP .. "/use [nocombat] item:" .. id, why) end
+    local button = row("buffFood").button
+    check(button.shown, "the button is there")
+    CanteenDB.buffNever, CanteenDB.buffRole = nil, nil CanteenDB.buffOrder = { "stamina", "strength", "agility" } fire("PLAYER_LOGIN") pass(3)
+    eats(9003, "Stamina first")
+    button.scripts.OnClick(button) local P = CanteenBuffOrder check(P.shown and P.at[1] == "TOPRIGHT", "opens on the side with room")
+    P.list.GetTop = function() return 1000 end
+    local mouse function GetCursorPosition() return 50, 1000 - (mouse - 0.5) * 22 end
+    local function names() local n = {} for _, r in ipairs(P.rows) do n[#n + 1] = r.name.text end return table.concat(n, ", ") end
+    check(names() == "Stamina, Strength, Agility, Attack power, Critical strike, Armor, Spell damage, Healing power, Intellect, Spirit, Don't Eat, Fishing", "every buff: " .. names())
+    check(is_order(eatS, 1) == "1.  Steak (5) = +25 Strength, +10 Stamina / 2.  Bisque (5) = +5 Stamina / 3.  Lollipop (5) = +2 Stamina, +2 Spirit / 4.  Squid (5) = +1% Critical strike / 5.  Stew (5) = 2,000 health / 6.  Rockscale Cod (5) = 874 health", "the order: " .. tostring(is_order(eatS, 1)))
+    local function move(a, b) mouse = a P.rows[a].scripts.OnDragStart(P.rows[a]) check(P.ghost.shown and P.rows[a].alpha == 0.4, "picked up") mouse = b P.ghost.scripts.OnUpdate(P.ghost) P.rows[a].scripts.OnDragStop(P.rows[a]) pass(1) check(not P.ghost.shown and P.rows[math.max(1, math.min(b, 12))].alpha == 1, "put down") end
+    move(10, 1) check(names():find("^Spirit, Stamina, Strength") and names():find("Intellect, Don't Eat, Fishing$"), "dragged up: " .. names()) eats(9005, "Spirit first")
+    move(1, 10) check(names():find("^Stamina, Strength") and names():find("Spirit, Don't Eat, Fishing$"), "dragged down: " .. names()) eats(9003, "Stamina again")
+    bags(9001, 4594) eats(4594, "Fishing is one you don't want") bags(9001, 9002, 9003, 9004, 9005, 9006, 4594) move(12, 1) check(names():find("Spirit, Don't Eat$"), "nothing left under it: " .. names()) eats(9001, "Fishing first") move(5, 5) check(names():find("^Fishing, Stamina"), "put back where it was") move(3, 40) check(names():find("Spirit, Don't Eat, Strength$"), "past the end is last: " .. names()) move(12, -5) check(names():find("^Strength, Fishing"), "past the top is first")
+    bags(9002, 9004, 9005) eats(9002, "goes down the list to one you have: the bigger Stamina") bags(9004, 9006) eats(9004, "then the next") bags(9006, 4594) eats(9006, "a buff not on the list still counts")
+    bags(9001, 9003) eats(9003, "Strength is first now") move(2, 1) eats(9001, "then Fishing") CanteenDB.lowFood = 33
+    P.reset.scripts.OnClick(P.reset) pass(1) check(names():find("^Strength, Agility, Stamina") and names():find("Spirit, Don't Eat, Fishing$") and P.shown and CanteenDB.buffOrder == nil, "its own reset: " .. names()) eats(9003, "and the button follows") check(CanteenDB.lowFood == 33 and CanteenDB.buffFood == "unfed", "nothing else is reset") CanteenDB.lowFood = 20
+    move(2, 1)
+    mouse = 1 P.rows[1].scripts.OnDragStart(P.rows[1]) P:Hide() check(not P.ghost.shown, "closing it while dragging puts it down") button.scripts.OnClick(button) check(P.shown, "opens again") button.scripts.OnClick(button) check(not P.shown, "the button closes it too") button.scripts.OnClick(button)
+    fire("PLAYER_LOGIN") pass(3) check(CanteenDB.buffFood == "unfed" and CanteenDB.buffOrder[1] == "agility" and #CanteenDB.buffOrder == 12, "both are kept after a reload")
+    CanteenDB.buffNever, CanteenDB.buffRole = nil, nil CanteenDB.buffOrder = { "spirit", "luck", "spirit" } fire("PLAYER_LOGIN") pass(3) check(table.concat(CanteenDB.buffOrder, " "):find("^spirit strength agility stamina.* never fishing$") and #CanteenDB.buffOrder == 12, "mends a broken list")
+    CanteenDB.buffNever, CanteenDB.buffRole = nil, nil CanteenDB.buffOrder = nil fire("PLAYER_LOGIN") pass(3)
+    do -- the order follows your talents
+        if P.shown then button.scripts.OnClick(button) end button.scripts.OnClick(button)
+        function picked(order, reason, why) check(names():find("^" .. order), why .. ": " .. names()) check(P.reason.text == (reason and reason .. "\n" or "") .. "Drag to change it, or drop a buff under Don't Eat.", why .. ", says why: " .. tostring(P.reason.text)) check(#P.rows == 12 and select(2, names():gsub(",", "")) == 11, why .. ", has them all") end
+        local NONE = "The usual order for your class (no main talent tree yet)."
+        picked("Strength, Agility, Stamina", NONE, "no talents")
+        points[1] = { 0, 20, 9 } fire("TRAIT_CONFIG_UPDATED", 71) pass(1) picked("Strength, Agility, Stamina", "Picked for Feral Combat, your main talent tree.", "feral")
+        points[1] = { 5, 9, 15 } fire("TRAIT_CONFIG_UPDATED", 71) pass(1) picked("Healing power, Spirit, Intellect, Stamina", "Picked for Restoration, your main talent tree.", "restoration")
+        bags(9003, 9005) eats(9005, "and the button follows: Spirit") check(CanteenDB.buffOrder == nil, "still not saved")
+        points[2] = { 29, 0, 0 } spec = 2 fire("ACTIVE_COMBAT_CONFIG_CHANGED", 72) pass(1) picked("Spell damage, Intellect, Stamina", "Picked for Balance, your main talent tree.", "the other spec") eats(9003, "and the button follows back")
+        points[2] = { 10, 10, 5 } fire("TRAIT_CONFIG_UPDATED", 72) pass(1) picked("Strength, Agility, Stamina", NONE, "two trees even")
+        noConfig = true fire("PLAYER_LOGIN") pass(3) picked("Strength, Agility, Stamina", NONE, "talents not ready") noConfig, spec = false, 1 fire("PLAYER_ENTERING_WORLD") pass(1) picked("Healing power", "Picked for Restoration, your main talent tree.", "ready a moment later")
+        move(4, 1) picked("Stamina, Healing power, Spirit", nil, "changed by you")
+        points[1] = { 0, 29, 0 } fire("TRAIT_CONFIG_UPDATED", 71) pass(1) picked("Stamina, Healing power, Spirit", nil, "new talents leave yours alone")
+        P.reset.scripts.OnClick(P.reset) pass(1) picked("Strength, Agility, Stamina", "Picked for Feral Combat, your main talent tree.", "reset goes by talents")
+        for _, old in ipairs({ "stamina,strength,agility,attack power,critical strike,armor,spell damage,healing power,intellect,spirit,fishing", "stamina,spell damage,intellect,critical strike,spirit,healing power,strength,agility,attack power,armor,fishing" }) do
+            local list = {} for key in old:gmatch("[^,]+") do list[#list + 1] = key end CanteenDB.buffNever, CanteenDB.buffRole = nil, nil CanteenDB.buffOrder = list fire("PLAYER_LOGIN") pass(3) check(CanteenDB.buffOrder == nil, "an order you never changed goes by talents now")
+        end
+        points[1] = { 0, 0, 0 } fire("TRAIT_CONFIG_UPDATED", 71) pass(1)
+    end
+    do -- picking a role
+        local D = P.dropdown
+        local function choose(name) check(D.radios[name] ~= nil, "a choice: " .. name) D.radios[name]() pass(1) check(D.text == name, "shows it: " .. tostring(D.text)) end
+        local function choices() local n = {} for name in pairs(D.radios) do n[#n + 1] = name end table.sort(n) return table.concat(n, ", ") end
+        points[1] = { 0, 29, 0 } fire("TRAIT_CONFIG_UPDATED", 71) pass(1) P.reset.scripts.OnClick(P.reset) pass(1)
+        check(D.text == "Match my talents" and choices() == "Casting, Healing, Match my talents, Melee damage, Tanking", "to start with: " .. choices())
+        choose("Tanking") picked("Stamina, Armor, Strength, Agility", nil, "tanking") choose("Casting") picked("Spell damage, Intellect, Stamina", nil, "casting") choose("Melee damage") picked("Strength, Agility, Stamina", nil, "melee")
+        choose("Healing") picked("Healing power, Spirit", nil, "healing") bags(9003, 9005) eats(9005, "and the button follows")
+        points[1] = { 29, 0, 0 } fire("TRAIT_CONFIG_UPDATED", 71) pass(1) picked("Healing power, Spirit", nil, "new talents leave the role alone") fire("PLAYER_LOGIN") pass(3) check(CanteenDB.buffRole == "heal", "kept after a reload")
+        if P.shown then button.scripts.OnClick(button) end button.scripts.OnClick(button)
+        -- Don't Eat is the same in all of them.
+        move(4, 12) check(names():find("Don't Eat, Fishing, Stamina$") and D.text == "Healing", "out goes Stamina, still healing: " .. names() .. ", " .. tostring(D.text)) choose("Tanking") check(names():find("^Armor, Strength, Agility") and names():find("Don't Eat, Fishing, Stamina$"), "still out when tanking: " .. names())
+        choose("Match my talents") picked("Spell damage, Intellect, Critical strike", "Picked for Balance, your main talent tree.", "and by talents") check(names():find("Stamina$"), "still out")
+        -- Your own order.
+        check(not D.radios["My own order"], "not listed until you make one") move(2, 1) check(D.text == "My own order" and names():find("^Intellect, Spell damage"), "dragging makes it yours: " .. tostring(D.text))
+        choose("Healing") check(names():find("^Healing power"), "a role over it") choose("My own order") check(names():find("^Intellect, Spell damage") and names():find("Don't Eat, Fishing, Stamina$"), "and back to yours: " .. names())
+        move(12, 1) check(names():find("^Stamina, Intellect") and names():find("Don't Eat, Fishing$"), "Stamina back in: " .. names()) choose("Tanking") check(names():find("^Stamina, Armor") and names():find("Don't Eat, Fishing$"), "in the others too: " .. names())
+        CanteenDB.buffRole = "juggler" fire("PLAYER_LOGIN") pass(3) check(CanteenDB.buffRole == "own", "a role that isn't one")
+        P.reset.scripts.OnClick(P.reset) pass(1) check(D.text == "Match my talents" and CanteenDB.buffOrder == nil and not D.radios["My own order"], "reset: " .. tostring(D.text))
+        points[1] = { 0, 0, 0 } fire("TRAIT_CONFIG_UPDATED", 71) pass(1)
+    end
+    do -- with Forever Leveling BiS
+        local D, spec38, picks, tell = P.dropdown, nil, "feral", nil
+        local W = {
+            feral = { str = 2, agi = 2.2, sta = 0.5, atkpwr = 1, critPct = 11.5, armor = 0.03 },
+            bear = { str = 2, agi = 5, sta = 8.4, atkpwr = 1, critPct = 33, armor = 0.73 },
+            balance = { splpwr = 1, int = 0.12, sta = 0.09, critPct = 1.7 }, restoration = { splheal = 1, splpwr = 1, int = 0.6, spi = 1.6 },
+            feralpvp = { sta = 9, str = 1 },
+        }
+        local function choose(name) D.radios[name]() pass(1) check(D.text == name, "shows it: " .. tostring(D.text)) end
+        local function using(name) return "Picked for " .. name .. " by Forever Leveling BiS." end
+        points[1] = { 0, 29, 0 } fire("TRAIT_CONFIG_UPDATED", 71) pass(1) P.reset.scripts.OnClick(P.reset) pass(1)
+        ForeverLevelingBiS_API = { version = 9, OnChanged = function(f) assert(not tell, "listens twice") tell = f end, GetSpec = function() return picks end,
+            GetBuild = function(_, s) return s == "feralpvp" and { parent = "feral" } or nil end, GetWeights = function(c, s) assert(c == "DRUID") return W[s] end }
+        fire("PLAYER_LOGIN") pass(3) fire("PLAYER_LOGIN") pass(3) check(tell ~= nil, "listens for changes")
+        if P.shown then button.scripts.OnClick(button) end button.scripts.OnClick(button)
+        picked("Agility, Strength, Attack power, Critical strike, Stamina, Armor", using("Cat"), "a cat")
+        choose("Tanking") picked("Stamina, Armor, Agility, Critical strike, Strength, Attack power", using("Bear"), "tanking is Bear, whatever is picked there")
+        local shown = {} D.tips["Tanking"]({ SetText = function() end, AddLine = function(_, l) shown[1] = l end }) check(shown[1] == "Starts with Stamina, then Armor and Agility.", "the tip too: " .. tostring(shown[1]))
+        choose("Casting") picked("Spell damage", using("Balance"), "casting") check(not names():find("^Spell damage, Healing"), "healing is no use to it: " .. names())
+        choose("Healing") picked("Healing power, Spirit, Intellect", using("Restoration"), "healing") check(not names():find("^[^S]*Spell damage"), "spell damage is no use to it: " .. names())
+        choose("Match my talents") picks = "bear" tell() tell() pass(2) picked("Stamina, Armor, Agility", using("Bear"), "picked Bear there, and Feral has both")
+        picks = "restoration" tell() pass(2) picked("Agility, Strength", using("Cat"), "your talents over its spec")
+        picks = "feralpvp" tell() pass(2) picked("Stamina, Strength", using("Cat"), "its PvP one") picks = "feral" tell() pass(2)
+        W.feral.sta = 9 tell() picked("Agility, Strength", using("Cat"), "waits a moment") pass(2) picked("Stamina, Agility", using("Cat"), "then follows its numbers")
+        bags(9003, 9005) eats(9003, "and so does the button") W.feral.sta = 0.5 fire("PLAYER_ENTERING_WORLD") pass(1)
+        move(5, 1) picked("Stamina, Agility", nil, "your own order") tell() pass(2) picked("Stamina, Agility", nil, "its changes leave yours alone") P.reset.scripts.OnClick(P.reset) pass(1)
+        local ask = ForeverLevelingBiS_API.GetWeights
+        ForeverLevelingBiS_API.GetWeights = function() error("changed") end tell() pass(2) picked("Strength, Agility, Stamina", "Picked for Feral Combat, your main talent tree.", "if it breaks")
+        ForeverLevelingBiS_API.GetWeights = function() return nil end tell() pass(2) picked("Strength, Agility, Stamina", "Picked for Feral Combat, your main talent tree.", "if it has nothing")
+        ForeverLevelingBiS_API.GetWeights = ask tell() pass(2) picked("Agility, Strength", using("Cat"), "and back") ForeverLevelingBiS_API.version = 3 tell() pass(2) picked("Strength, Agility, Stamina", "Picked for Feral Combat, your main talent tree.", "an old version")
+        ForeverLevelingBiS_API = nil fire("PLAYER_LOGIN") pass(3) picked("Strength, Agility, Stamina", "Picked for Feral Combat, your main talent tree.", "without it")
+        points[1] = { 0, 0, 0 } fire("TRAIT_CONFIG_UPDATED", 71) pass(1)
+    end
+    do -- buffs you don't want
+        button.scripts.OnClick(button) button.scripts.OnClick(button)
+        check(names() == "Strength, Agility, Stamina, Attack power, Critical strike, Armor, Spell damage, Healing power, Intellect, Spirit, Don't Eat, Fishing", "to start with: " .. names())
+        bags(9002, 9003, 4594) move(3, 12) check(names():find("Don't Eat, Fishing, Stamina$"), "Stamina is out: " .. names())
+        check(P.rows[10].number.text == "" and P.rows[11].number.text == "" and P.rows[9].number.text == "9.", "only the ones you want are numbered")
+        eats(9003, "the steak still has Strength") bags(9002, 4594) eats(4594, "only Stamina, so it's skipped") bags(9006, 4594) eats(9006, "one with no buff listed is still eaten")
+        bags(9002) check(eatS.rows[1].what.text:find("buff food", 1, true), "says why there's nothing: " .. tostring(eatS.rows[1].what.text))
+        local before = names() P.rows[10].scripts.OnDragStart(P.rows[10]) check(not P.ghost.shown, "the line itself can't be dragged") P.rows[10].scripts.OnDragStop(P.rows[10]) check(names() == before, "and nothing moved")
+        fire("PLAYER_LOGIN") pass(3) check(table.concat(CanteenDB.buffNever, " ") == "fishing stamina" and CanteenDB.buffRole == "auto" and CanteenDB.buffOrder == nil, "kept after a reload, and the order still goes by your talents")
+        button.scripts.OnClick(button) button.scripts.OnClick(button) move(12, 1) bags(9002, 4594) eats(9002, "back in") check(names():find("^Stamina, Strength"), "at the top: " .. names())
+        local function from(list, want, why) local l = {} for key in list:gmatch("[^,]+") do l[#l + 1] = key end CanteenDB.buffNever, CanteenDB.buffRole = nil, nil CanteenDB.buffOrder = l fire("PLAYER_LOGIN") pass(3) local now = table.concat(CanteenDB.buffOrder, ",") check(now:find(want), why .. ": " .. now) end
+        from("spirit,stamina,strength,agility,attack power,critical strike,armor,spell damage,healing power,intellect,fishing", "intellect,never,fishing$", "your order from before, Fishing last")
+        from("fishing,stamina,strength,agility,attack power,critical strike,armor,spell damage,healing power,intellect,spirit", "^fishing,stamina.*spirit,never$", "your order from before, Fishing moved up")
+        from("never,spirit", "never,spirit,fishing$", "a missing buff is one you want") check(CanteenDB.buffOrder[1] == "strength", "and starts in the usual order")
+        CanteenDB.buffNever, CanteenDB.buffRole = nil, nil CanteenDB.buffOrder = nil fire("PLAYER_LOGIN") pass(3)
+    end
+    for old, new in pairs({ [true] = "never", [false] = "always", unfed = "unfed" }) do CanteenDB.saveBuffFood = old fire("PLAYER_LOGIN") pass(3) check(CanteenDB.buffFood == new and CanteenDB.saveBuffFood == nil, "from the old setting: " .. new) end
+    CanteenDB.buffFood = "unfed" fire("PLAYER_LOGIN") pass(3) bags(9001, 9002, 9003, 9004, 9005, 9006, 4594) aura(true) eats(4594, "plain food once Well Fed") aura(false)
+    click("buffFood", "never") check(not button.shown and not P.shown, "only there when it matters") ITEMS[21072] = nil for id = 9001, 9006 do ITEMS[id] = nil end bags(1708, 3729)
+end
+click("buffFood", "always") check(eatS.rows[1].what.text:find("Bisque", 1, true), "buff food")
+bags(8078, 1708) want("Mana", TIP .. "/use [nocombat] item:8078", "a meal that restores both, mana") want("Health", TIP .. "/use [nocombat] item:8078", "and health")
+bags() status(wrapS, "Any time: Bandage: none you can use")
+combat = true click("eatFight", "none") combat = false fire("PLAYER_REGEN_ENABLED") pass(1)
+bags(8544) click("bandageOn", "friend")
+want("Bandage", TIP .. "/use [nochanneling,@mouseover,help,nodead][nochanneling,@player] item:8544", "friend")
+for _, w in ipairs(widgets) do if w.scripts.OnDragStart and w.scripts.OnEnter and w.kind == "Button" then w.scripts.OnEnter(w) w.scripts.OnDragStart(w) w.scripts.OnLeave(w) end end
+check(picked == "Canteen Bandage", "dragging picks up the macro")
+
+-- The gold pulse on icons that aren't on a bar.
+bars = {} fire("ACTIONBAR_SLOT_CHANGED", 30) pass(0) check(eatS.hint.shown and drinkS.hint.shown and wrapS.hint.shown and eatS.hint.lit_now, "all three pulse") check(eatS.back.shown and drinkS.back.shown and wrapS.back.shown and wrapS.missing.text:find("Not on your bars", 1, true), "and are gold, saying why")
+bars = { [30] = "Canteen Health" } fire("ACTIONBAR_SLOT_CHANGED", 30) pass(0) check(not eatS.hint.shown and drinkS.hint.shown, "stops once it's on a bar") check(not eatS.back.shown and eatS.missing.text == "" and drinkS.back.shown, "and that one looks normal again")
+bars = {} fire("ACTIONBAR_SLOT_CHANGED", 30) pass(0) check(eatS.hint.shown, "back when it's taken off")
+
+-- Telling you the bar button changed.
+local saidBefore = #said
+for i = 1, 12 do _G["MultiBarRightButton" .. i] = widget() _G["ActionButton" .. i] = widget() _G["ActionButton" .. i].action = 72 + i end
+local function lit() local n = 0 for _, w in ipairs(widgets) do if w.lit_now and w ~= eatS.hint and w ~= drinkS.hint and w ~= wrapS.hint then n = n + 1 end end return n end
+local function set(_, setting, value) pick(setting, value) pass(0) end -- without waiting for the note to go away
+bag = { { 1710, 5 }, { 5512, 1 }, { 4594, 5 }, { 1708, 5 }, { 3827, 5 }, { 8544, 5 } } fire("BAG_UPDATE_DELAYED") pass(10)
+click("eatFight", "healing") click("healWith", "stone-potion") pass(10)
+bars = {} set(eatS, "healWith", "stone") check(eatS.note.text == "" and lit() == 0, "not on a bar: nothing to say")
+bars = { [30] = "Canteen Health", [31] = "Canteen Mana" }
+set(eatS, "healWith", "stone-potion") check(eatS.note.text:find("Bar button updated", 1, true) and lit() == 1, "says so and glows " .. lit())
+check((drinkS.note.text or "") == "", "only the one that changed")
+pass(4) check(eatS.note.text == "" and lit() == 0, "then stops")
+set(eatS, "healWith", "stone") pass(2) set(eatS, "healWith", "stone-potion") pass(2) check(eatS.note.text ~= "", "a second change starts the fade over") pass(2) check(eatS.note.text == "", "then it fades")
+set(eatS, "healWith", "stone") CanteenFrame:Hide() CanteenFrame:Show() check(eatS.note.text == "", "closing the window clears it") pass(1) set(eatS, "healWith", "stone-potion") pass(4)
+set(eatS, "healWith", "stone-potion") check(eatS.note.text:find("Already up to date", 1, true) and lit() == 0, "same answer") pass(4)
+bars = { [1] = "Canteen Health", [73] = "Canteen Health", [30] = "Canteen Health" }
+set(eatS, "healWith", "stone") check(lit() == 2, "the main bar page you can see, and Bar 4: " .. lit()) pass(4) set(eatS, "healWith", "stone-potion") pass(4)
+bag[1] = nil bag = { { 929, 5 }, { 4594, 5 } } fire("BAG_UPDATE_DELAYED") pass(1) check(lit() == 0 and eatS.note.text == "", "bag changes don't glow")
+combat = true set(eatS, "eatFight", "none") check(eatS.note.text:find("Updates after combat", 1, true) and lit() == 0, "waits in combat") pass(20)
+check(eatS.note.text:find("Updates after combat", 1, true), "and keeps saying so")
+combat = false fire("PLAYER_REGEN_ENABLED") pass(0.3) check(eatS.note.text:find("Bar button updated", 1, true) and lit() == 2, "then updates") pass(4)
+check(#said == saidBefore, "nothing in chat")
+do -- shining when buff food is next
+    local function aura(v) wellFed = v fire("UNIT_AURA", "player") pass(1) end
+    local plain, buff = TIP .. "/use [nocombat] item:4594", TIP .. "/use [nocombat] item:3729"
+    click("eatFight", "healing") click("healWith", "stone-potion") bars = { [30] = "Canteen Health", [31] = "Canteen Mana" } aura(false) bags(4594, 3729) pass(5)
+    CanteenDB.buffFood = "always" fire("PLAYER_LOGIN") pass(5) check(lit() == 0, "only for the setting that goes by Well Fed")
+    click("buffFood", "unfed") pass(5) want("Health", buff, "buff food is next") check(lit() == 1, "so it shines: " .. lit()) pass(60) check(lit() == 1, "and keeps shining")
+    aura(true) check(lit() == 0, "stops once Well Fed") want("Health", plain, "plain food") aura(false) check(lit() == 1, "again when it wears off")
+    aura(now + 900) check(lit() == 0, "15 minutes of it") pass(865) check(lit() == 0, "not with over 30 seconds left") want("Health", plain, "still plain food")
+    pass(8) check(lit() == 1, "under 30 seconds left") want("Health", buff, "and buff food is next again")
+    aura(now + 900) check(lit() == 0, "ate again") pass(300) aura(now + 900) pass(600) check(lit() == 0, "a fresh buff counts from its own time") want("Health", plain, "still plain") pass(275) check(lit() == 1, "then runs low too")
+    aura(now + 100) check(lit() == 0, "a short one") combat = true fire("PLAYER_REGEN_DISABLED") pass(80) check(lit() == 0, "not in combat") combat = false fire("PLAYER_REGEN_ENABLED") pass(1) check(lit() == 1, "right after it") want("Health", buff, "with buff food")
+    fire("PLAYER_REGEN_DISABLED") check(lit() == 0, "off when a fight starts") combat = true fire("ACTIONBAR_SLOT_CHANGED", 30) pass(1) check(lit() == 0, "stays off") combat = false fire("PLAYER_REGEN_ENABLED") pass(1)
+    bags(4594) check(lit() == 0, "no buff food left") bags(4594, 3729) check(lit() == 1, "back with more")
+    bars = { [1] = "Canteen Health", [73] = "Canteen Health" } fire("ACTIONBAR_SLOT_CHANGED", 1) pass(1) check(lit() == 1, "moved to the main bar, the page you can see")
+    _G.ActionButton1.action = 97 fire("UPDATE_BONUS_ACTIONBAR") pass(1) check(lit() == 0, "another form without it") _G.ActionButton1.action = 73 fire("ACTIONBAR_PAGE_CHANGED") pass(1) check(lit() == 1, "and back")
+    click("buffFood", "never") pass(5) check(lit() == 0, "off with Never") aura(false)
+end
+bars = {}
+bag = { { 1710, 5 }, { 5512, 1 }, { 4594, 5 }, { 1708, 5 }, { 3827, 5 }, { 8544, 5 } } fire("BAG_UPDATE_DELAYED") pass(1)
+
+-- The reminder.
+local function plain(t) return (t:gsub("|T.-|t ", ""):gsub("%s+", " ")) end
+local function rows() local out = {} for _, r in ipairs(CanteenReminder.rows) do if r.shown then out[#out + 1] = r.name.text .. ": " .. r.count.text end end return table.concat(out, " ") end
+local function shown() return CanteenReminder and CanteenReminder.shown and (rows():gsub(": 0/%d+", ": none"):gsub("/%d+", "")) end
+click("eatFight", "healing") click("healWith", "stone-potion") click("drinkFight", "mana") click("buffFood", "never")
+CanteenDB.carried = {} said = {}
+when(false) check(not shown(), "off hides it")
+local function town() resting = false fire("PLAYER_UPDATE_RESTING") resting = true fire("PLAYER_UPDATE_RESTING") end
+bag = { { 1708, 3 }, { 4594, 6 }, { 3729, 9 }, { 1710, 1 }, { 3827, 3 } } CanteenDB.carried = {} fire("BAG_UPDATE_DELAYED") pass(1000)
+town() check(not shown(), "off stays off")
+when(true) check(not shown(), "changing the setting shows nothing") pass(400)
+local function lows(food, water, healing, mana, wraps) CanteenDB.lowFood, CanteenDB.lowWater, CanteenDB.lowHealing, CanteenDB.lowMana, CanteenDB.lowBandage = food, water, healing, mana, wraps fire("BAG_UPDATE_DELAYED") pass(1) end
+lows(6, 6, 3, 3, 3) pass(400) -- small numbers for these
+town() check(shown() == "Healing potions: 1 Water: 3", "reaching town: " .. tostring(shown()))
+pass(10.5) check(shown() and CanteenReminder.fade.run, "fading after 10 seconds") pass(1) check(not shown(), "then gone")
+town() check(not shown(), "not again so soon") pass(400) town() check(shown(), "later it does")
+CanteenReminder.scripts.OnClick(CanteenReminder) check(not shown(), "a click closes it") pass(400)
+fire("PLAYER_UPDATE_RESTING") check(not shown(), "still in town")
+bag = { { 1708, 20 }, { 8077, 1 }, { 4594, 6 }, { 3827, 3 } } fire("BAG_UPDATE_DELAYED") pass(1)
+town() check(shown() == "Healing potions: none", "ran out, and water counts together: " .. tostring(shown())) pass(400)
+click("eatFight", "none") town() check(not shown(), "potions the button doesn't use don't count") pass(400)
+click("eatFight", "healing") pass(400) combat = true town() check(not shown(), "never in combat") combat = false fire("PLAYER_REGEN_ENABLED") pass(1)
+
+-- Any time out of combat: once when low, again only after restocking.
+resting = false fire("PLAYER_UPDATE_RESTING")
+local function have(water, food) bag = { { 1708, water }, { 4594, food } } if water == 0 then table.remove(bag, 1) end fire("BAG_UPDATE_DELAYED") pass(1) end
+click("eatFight", "none") click("drinkFight", "none") CanteenDB.carried = {} have(20, 20) pass(12)
+have(20, 20) when(true) pass(12)
+have(6, 20) check(not shown(), "6 isn't low")
+have(5, 20) check(not shown(), "nor is 5, out here") have(3, 20) check(not shown(), "nor exactly half")
+have(2, 20) check(shown() == "Water: 2", "under half is: " .. tostring(shown())) pass(12)
+have(1, 20) check(not shown(), "not on every drink")
+have(0, 20) check(not shown(), "nor when it runs out") have(20, 20)
+combat = true have(0, 20) check(not shown(), "waits in combat") combat = false fire("PLAYER_REGEN_ENABLED") pass(1)
+check(shown() == "Water: none", "after combat: " .. tostring(shown())) pass(12)
+have(3, 20) check(not shown(), "picking some up isn't news") pass(12)
+have(1, 20) have(0, 20) check(not shown(), "nor is running out again before you've restocked") have(5, 20) have(2, 20) check(not shown(), "nor getting low again, one short of enough")
+fire("PLAYER_LOGIN") pass(5) check(not shown() and CanteenDB.told.Water == true, "nor logging in") have(6, 20) check(CanteenDB.told.Water == nil, "restocked")
+have(5, 20) have(6, 20) have(5, 20) check(not shown(), "going back and forth at your number is quiet")
+have(2, 20) check(shown() == "Water: 2", "low again after restocking") pass(12) fire("PLAYER_LOGIN") pass(5) check(not shown(), "logging in doesn't repeat it") have(0, 20) check(not shown(), "nor does running out")
+have(20, 20) have(2, 5) check(shown() == "Water: 2", "lists only what's under half: " .. tostring(shown())) pass(400) resting = true fire("PLAYER_UPDATE_RESTING") check(shown() == "Food: 5 Water: 2", "and everything to top up in town: " .. tostring(shown())) pass(12)
+resting = false fire("PLAYER_UPDATE_RESTING") have(20, 20) unloaded[1708] = true fire("PLAYER_ENTERING_WORLD") pass(1) check(not shown(), "not while your bags are loading") unloaded[1708] = nil fire("ITEM_DATA_LOAD_RESULT", 1708, true) pass(1) check(not shown() and next(CanteenDB.told) == nil, "nor after") pass(400)
+have(20, 20) have(2, 20) check(shown() == "Water: 2", "still works")
+-- The counts stay right while it's up, and making the first ones isn't news out in the world.
+resting = false fire("PLAYER_UPDATE_RESTING") pass(12)
+have(3, 20) check(shown() == "Water: 3" or shown() == false or shown() == nil, "sanity") pass(12)
+have(20, 20) have(2, 20) check(shown() == "Water: 2", "low") have(5, 20) check(shown() == "Water: 5", "counts up while it's up, past half: " .. tostring(shown()))
+have(3, 20) check(shown() == "Water: 3", "and down") pass(5) have(2, 20) pass(6) check(not shown(), "a new count doesn't restart the 10 seconds")
+have(20, 20) have(2, 20) check(shown() == "Water: 2", "low once more") have(20, 20) check(not shown(), "gone as soon as you're not low")
+do
+    CanteenDB.carried["Bandages"] = nil
+    local function wraps(n) bag = { { 1708, 20 }, { 4594, 20 }, n > 0 and { 8544, n } or nil } fire("BAG_UPDATE_DELAYED") pass(1) end
+    wraps(0) wraps(1) check(not shown(), "making your first bandage isn't news") wraps(2) check(not shown(), "nor the second")
+    wraps(1) check(not shown(), "still low, already known") wraps(3) wraps(0) check(shown() == "Bandages: none", "running out is") wraps(1) check(shown() == "Bandages: 1", "counts up as you make them") wraps(3) check(not shown(), "enough") 
+    wraps(2) check(not shown(), "2 of 3 is fine") wraps(1) check(shown() == "Bandages: 1", "low from using them") pass(12) CanteenDB.carried["Bandages"] = nil have(20, 20)
+end
+do -- in town, it shows how far along you are
+    local function wraps(n) bag = { { 1708, 20 }, { 4594, 20 }, n > 0 and { 8544, n } or nil } fire("BAG_UPDATE_DELAYED") pass(1) end
+    local function text() return CanteenReminder.shown and rows() end
+    CanteenDB.carried["Bandages"] = nil CanteenDB.lowBandage = 10 wraps(0) pass(400) resting = true fire("PLAYER_UPDATE_RESTING") pass(30) check(not shown(), "nothing low yet")
+    wraps(1) check(text() == "Bandages: 1/10", "the first one: " .. tostring(text())) pass(6) wraps(2) check(text() == "Bandages: 2/10", "the next") pass(6) check(shown(), "each one keeps it up") pass(6) check(not shown(), "then it fades")
+    wraps(3) check(text() == "Bandages: 3/10", "back for the next one") CanteenReminder.scripts.OnClick(CanteenReminder) wraps(4) check(not shown(), "not after you dismiss it")
+    resting = false fire("PLAYER_UPDATE_RESTING") wraps(5) check(not shown(), "quiet out in the world") pass(400) when(false) resting = true fire("PLAYER_UPDATE_RESTING") wraps(6) check(not shown(), "nor with the notice off")
+    when(true) pass(12) wraps(7) check(text() == "Bandages: 7/10", "a new visit: " .. tostring(text())) wraps(10) check(not shown(), "done at 10")
+    -- Clicking the bandages opens First Aid.
+    local b, over = CanteenReminder, false
+    b.bandages.IsMouseOver = function() return over end
+    pass(12) wraps(8) wraps(9) check(text() == "Bandages: 9/10" and b.bandages.shown, "bandages can be clicked")
+    over = true pass(8) b.scripts.OnClick(b, "LeftButton") check(opened == 1 and shown(), "opens First Aid and stays") pass(8) check(shown(), "10 more seconds") wraps(8) wraps(9) check(shown(), "not dismissed")
+    b.scripts.OnDragStart(b) b.scripts.OnDragStop(b) check(opened == 1, "dragging there doesn't open it")
+    combat = true b.scripts.OnClick(b, "LeftButton") combat = false check(opened == 1 and not shown(), "in combat it only closes")
+    resting = false fire("PLAYER_UPDATE_RESTING") wraps(10) wraps(2) check(shown(), "low out in the world") pass(8) b.scripts.OnClick(b, "LeftButton") check(opened == 2, "opens there too")
+    pass(8) wraps(3) pass(8) check(text() == "Bandages: 3/10", "making more keeps it up") pass(4) check(not shown(), "then it fades")
+    over = false wraps(10) wraps(2) b.scripts.OnClick(b, "LeftButton") check(opened == 2 and not shown(), "a click beside them closes it")
+    over = true firstAid = false wraps(10) wraps(2) check(not b.bandages.shown, "not without First Aid") b.scripts.OnClick(b, "LeftButton") check(opened == 2 and not shown(), "so it just closes") firstAid = true
+    wraps(10) bag = { { 1708, 2 }, { 4594, 20 }, { 8544, 10 } } fire("BAG_UPDATE_DELAYED") pass(1) check(shown() == "Water: 2" and not b.bandages.shown, "nothing to click when only water is low")
+    bag = { { 1708, 2 }, { 4594, 2 }, { 8544, 4 } } fire("BAG_UPDATE_DELAYED") pass(1) check(text() == "Food: 2/6 Water: 2/6 Bandages: 4/10" and b.bandages.at[2] == b.rows[3] and b.bandages.shown, "a row each, in order: " .. text())
+    check(b.size[2] == 114, "taller for each row: " .. b.size[2]) have(20, 20) over = false
+    b.bandages.scripts.OnEnter(b.bandages) check(tipTitle == "Click to open First Aid", "says what a click does") b.scripts.OnEnter(b) check(tipTitle == "Low on supplies" and tipText == "Drag to move", "and what the rest does")
+    CanteenDB.carried["Bandages"] = nil CanteenDB.lowBandage = 3 have(20, 20) pass(12)
+end
+lows(20, 20, 5, 5, 10) pass(12) -- the defaults again
+-- Your own numbers.
+local boxes = {}
+for _, x in ipairs(CanteenFrame.boxes) do boxes[x.setting] = x end
+local function number(setting, typed) local x = boxes[setting] x:SetText(typed) x.scripts.OnEditFocusLost(x) pass(12) end
+check(boxes.lowFood.text == "20" and boxes.lowBandage.text == "10", "boxes show the numbers")
+do
+    local at, shift
+    function IsShiftKeyDown() return shift end
+    for name, x in pairs(boxes) do x.SetFocus = function() at = name end end
+    local function tab(from, back) at, shift = nil, back boxes[from].scripts.OnTabPressed(boxes[from]) return at end
+    check(tab("lowFood") == "lowHealing" and tab("lowHealing") == "lowWater" and tab("lowMana") == "lowBandage", "Tab goes to the next number")
+    check(tab("lowBandage") == "lowFood", "and around to the first") check(tab("lowHealing", true) == "lowFood" and tab("lowFood", true) == "lowBandage", "Shift+Tab goes back")
+    CanteenDB.lowWaterOn = false check(tab("lowHealing") == "lowMana" and tab("lowMana", true) == "lowHealing", "skips one that's unchecked") CanteenDB.lowWaterOn = true
+end
+number("lowWater", "20") check(CanteenDB.lowWater == 20, "saved") have(20, 20) check(not shown(), "20 isn't fewer than 20")
+have(19, 20) check(not shown(), "19 is fine too, out here") have(10, 20) check(not shown(), "and 10") have(9, 20) check(shown() == "Water: 9", "9 isn't: " .. tostring(shown())) pass(12)
+number("lowWater", "") check(CanteenDB.lowWater == 20 and boxes.lowWater.text == "20", "empty keeps the old number")
+boxes.lowWater:SetText("7") boxes.lowWater.scripts.OnEscapePressed(boxes.lowWater) check(boxes.lowWater.text == "20", "Escape undoes")
+number("lowWater", "1") have(20, 20) have(1, 20) check(not shown(), "1: one left is fine") have(0, 20) check(shown() == "Water: none", "1: gone") pass(12)
+number("lowWater", "0") check(CanteenDB.lowWater == 1 and boxes.lowWater.text == "1", "0 keeps the old number")
+local tick = row("lowWater").check
+check(tick.checked == true, "checked to start with") tick.scripts.OnClick(tick) check(CanteenDB.lowWaterOn == false and tick.checked == false, "unchecked") pass(12)
+have(20, 20) have(0, 20) check(not shown(), "unchecked: never") have(0, 2) check(shown() == "Food: 2", "the others still count: " .. tostring(shown())) pass(12) have(20, 20)
+tick.scripts.OnClick(tick) check(CanteenDB.lowWaterOn and tick.checked == true, "checked again") pass(12)
+number("lowWater", "6") have(20, 20) have(2, 20) check(shown() == "Water: 2", "back to 6")
+-- Out in the world, and again in town a moment later.
+resting = false fire("PLAYER_UPDATE_RESTING") pass(400) have(20, 20) have(2, 20) check(shown(), "in the world") pass(30) check(not shown(), "gone")
+resting = true fire("PLAYER_UPDATE_RESTING") check(shown() == "Water: 2", "again in town") pass(30)
+resting = false fire("PLAYER_UPDATE_RESTING") resting = true fire("PLAYER_UPDATE_RESTING") check(not shown(), "not each time you step outside") pass(400)
+when(false) resting = false fire("PLAYER_UPDATE_RESTING") resting = true fire("PLAYER_UPDATE_RESTING") check(not shown(), "town unchecked")
+when(true) have(20, 20) have(2, 20)
+local function is(got, want, why) check(got == want, why .. "\n  wanted: " .. tostring(want) .. "\n  got:    " .. tostring(got)) end
+-- Moving it.
+local b = CanteenReminder
+b.GetPoint = function() return "TOPLEFT", UIParent, "TOPLEFT", 300, -40 end
+b.scripts.OnDragStart(b) pass(20) check(shown(), "stays while you drag it")
+b.scripts.OnDragStop(b) check(CanteenDB.bannerSpot[1] == "TOPLEFT" and CanteenDB.bannerSpot[3] == 300 and CanteenDB.bannerSpot[4] == -40, "spot saved")
+pass(9) check(shown(), "10 more seconds after a move") pass(3) check(not shown(), "then gone")
+have(20, 20) have(2, 20) pass(9.75) check(shown(), "fading") b.scripts.OnDragStart(b) pass(5) check(shown(), "grabbing it stops the fade") b.scripts.OnDragStop(b) pass(12) check(not shown(), "gone after that")
+-- Right-clicking it.
+CanteenFrame:Hide() have(20, 20) have(2, 20) check(shown(), "a banner to right-click") CanteenFrame.Tabs[1].scripts.OnClick() b.scripts.OnClick(b, "RightButton") check(tabNow == 2, "the banner opens the restocking tab")
+check(CanteenFrame.shown and not shown(), "opens the settings and closes the banner") pass(12)
+have(20, 20) have(2, 20) b.scripts.OnClick(b, "RightButton") check(CanteenFrame.shown and shown(), "with the settings open, both stay") b.scripts.OnClick(b, "LeftButton") check(not shown(), "a left click still dismisses it") pass(12)
+-- Setting a key from the window.
+do
+    local before = bars
+    bars = {} fire("ACTIONBAR_SLOT_CHANGED", 30) pass(0)
+    local function press() drinkS.keyButton.scripts.OnClick(drinkS.keyButton) end
+    if not CanteenFrame.shown then CanteenFrame:Show() end
+    press() check(loads == 0 and CanteenFrame.shown, "not on a bar: nothing to set")
+    bars = { [31] = "Canteen Mana" } fire("ACTIONBAR_SLOT_CHANGED", 31) pass(0)
+    combat = true press() check(loads == 0 and CanteenFrame.shown, "not in combat") combat = false
+    press() check(loads == 1 and QuickKeybindFrame.shown and not CanteenFrame.shown and lit() == 1, "opens the game's mode and lights the button")
+    local function back() return CanteenFrame.shown and not SettingsPanel.shown and not GameMenuFrame.shown end
+    QuickKeybindFrame:Hide() check(back(), "Options is closed before a frame is drawn") pass(1) check(back(), "back in Canteen, without Options or the Game Menu") pass(4)
+    optionsWait = 0.1 press() check(loads == 1 and QuickKeybindFrame.shown, "a second time") QuickKeybindFrame:Hide() pass(1) check(back(), "also when Options is slow to open") pass(4)
+    optionsWait = 0 press() combat = true QuickKeybindFrame:Hide() pass(1) check(CanteenFrame.shown and SettingsPanel.shown, "leaves Options alone in combat") combat = false SettingsPanel:Hide() pass(4)
+    CanteenFrame:Hide() QuickKeybindFrame:Show() QuickKeybindFrame:Hide() pass(1) check(SettingsPanel.shown and not CanteenFrame.shown, "opened without Canteen: untouched")
+    SettingsPanel:Hide() CanteenFrame:Show() bars = before fire("ACTIONBAR_SLOT_CHANGED", 30) pass(1)
+end
+-- The test button.
+local test = row("lowBanner").button
+have(1, 20) if b.shown then b.scripts.OnClick(b) end test.scripts.OnClick(test) is(shown(), "Water: 1", "the test shows what you're really low on") test.scripts.OnClick(test) check(not shown(), "pressed again: closed")
+have(20, 20) if b.shown then b.scripts.OnClick(b) end test.scripts.OnClick(test) is(shown(), "Food: 3 Water: 2", "or a sample if you're not low") check(b.title.text == "Low on supplies", "titled like the real one") pass(60) check(shown(), "the test stays")
+b.scripts.OnDragStart(b) b.scripts.OnDragStop(b) pass(60) check(shown(), "and stays after a move")
+test.scripts.OnClick(test) check(not shown(), "pressing again hides it")
+test.scripts.OnClick(test) b.scripts.OnClick(b) check(not shown(), "clicking it hides it")
+test.scripts.OnClick(test) check(shown(), "and it comes back") CanteenFrame:Hide() check(not shown(), "closing the window hides it") CanteenFrame:Show() pass(1)
+test.scripts.OnClick(test) have(20, 20) have(1, 20) check(shown() == "Water: 1" and b.title.text == "Low on supplies", "a real one replaces the test") pass(12) check(not shown(), "and still times out")
+test.scripts.OnClick(test) check(shown(), "a test is up") when(false) check(shown(), "the test works with the banner off") test.scripts.OnClick(test)
+local food = row("lowFood") check(not food.check.enabled and not food.box.enabled and food.frame.alpha == 0.5 and all[5].heads[1].icon.alpha == 0.5, "the numbers are gray with it off") have(20, 20) have(1, 20) check(not shown(), "never")
+when(true) check(food.check.enabled and food.box.enabled and food.frame.alpha == 1, "and not with it on") pass(12) click("drinkFight", "mana") click("eatFight", "healing")
+bag = { { 1708, 20 }, { 8077, 1 }, { 4594, 6 }, { 3827, 3 } } fire("BAG_UPDATE_DELAYED") pass(1)
+
+do -- the lists open beside the window, not over it
+    local icon for _, w in ipairs(widgets) do if w.kind == "Button" and w.scripts.OnEnter and w.made == drinkS.icon then icon = w end end
+    local row = drinkS.rows[1].hover local w, tip = CanteenFrame, GameTooltip
+    for _, o in ipairs({ icon, row }) do
+        w.left, w.right, o.left, o.right = 900, 1455, 920, 956 o.scripts.OnEnter(o) local a = tip.at
+        check(a[1] == "TOPRIGHT" and a[2] == o and a[3] == "TOPLEFT" and o.left + a[4] == w.left - 4, "left of the window")
+        w.left, w.right, o.left, o.right = 100, 655, 120, 156 o.scripts.OnEnter(o) a = tip.at
+        check(a[1] == "TOPLEFT" and a[2] == o and a[3] == "TOPRIGHT" and o.right + a[4] == w.right + 4, "right of it when there's no room")
+        o.left, o.right = nil, nil
+    end
+    w.left, w.right = nil, nil
+end
+
+-- Tooltips on the action bar.
+local lines = {}
+GameTooltip.AddLine = function(_, t) lines[#lines + 1] = plain((t:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""))) end
+GameTooltip.AddDoubleLine = function(_, l, r) lines[#lines + 1] = l:gsub("|T.-|t ", "") .. " = " .. r end
+bars = { [30] = "Canteen Mana", [31] = "Something else" }
+barTip(GameTooltip, 30) check(table.concat(lines, "/") == " /Out of combat: Water/1.  Conjured Mineral Water (1) = 835 mana/2.  Sweet Nectar (20) = 1,344 mana/In combat: Mana potion/1.  Mana Potion (3) = 520 mana", table.concat(lines, "/"))
+lines = {} combat = true barTip(GameTooltip, 30) combat = false check(#lines > 3 and not table.concat(lines, "/"):find("%(%d"), "no counts in combat: " .. table.concat(lines, "/"))
+lines = {} barTip(GameTooltip, 31) barTip(GameTooltip, 32) check(#lines == 0, "other buttons are left alone")
+
+-- Turning items off.
+ITEMS[4601] = { "Soft Banana Bread", 0, 5, "Use: Restores 1,392 health over 30 sec.  " .. MEAL .. "eating." }
+do
+    local page = CanteenFrame.pages[3]
+    if not CanteenFrame.shown then SlashCmdList.CANTEEN("") pass(1) end
+    CanteenDB.buffFood, CanteenDB.eatFight, CanteenDB.healWith, CanteenDB.drinkFight, CanteenDB.bandageOn, instance = "never", "healing", "stone-potion", "mana", "me", 0
+    bags(4594, 4601, 1708, 5512, 1710, 929, 3827, 8544) CanteenFrame.Tabs[3].scripts.OnClick() check(tabNow == 3 and page.shown and not CanteenFrame.pages[1].shown, "its own tab")
+    local function icons() local out = {} for _, b in ipairs(page.rows) do if b.shown then out[#out + 1] = b.entry.id .. (b.cross.shown and "x" or "") end end return table.concat(out, " ") end
+    local function hit(id) for _, b in ipairs(page.rows) do if b.shown and b.entry.id == id then b.scripts.OnClick(b) pass(1) return end end error("no icon for " .. id) end
+    local start = icons() check(not start:find("x") and select(2, start:gsub("%d+", "")) == 8, "everything you carry, all on: " .. start) check(start:find("1708") > start:find("8544") and start:find("8544") > start:find("5512"), "health on the left, then mana")
+    local first = eatS.rows[1].what.text local best = first:find("Rockscale") and 4594 or 4601 local other = best == 4594 and 4601 or 4594
+    want("Health", TIP .. "/castsequence [combat] reset=combat item:5512, item:1710\n/use [nocombat] item:" .. best, "to start with")
+    local function shows(id) for _, b in ipairs(page.rows) do if b.shown and b.entry.id == id then return b.number.text .. " " .. b.name.text .. " = " .. b.why.text end end end
+    local function same(section, i, why) local list, old = {}, GameTooltip.AddDoubleLine GameTooltip.AddDoubleLine = function(_, l, r) list[#list + 1] = l:gsub("|T.-|t ", "") .. " = " .. r end section.rows[i].hover.scripts.OnEnter(section.rows[i].hover) GameTooltip.AddDoubleLine = old check(#list > 0, why .. ": has rows") for _, part in ipairs(list) do local id for _, b in ipairs(page.rows) do if b.shown and b.number.text ~= "" and part:find(".  " .. b.name.text, 1, true) then id = b.entry.id end end check(id and shows(id) == part:gsub("%.  ", ". "), why .. ": " .. part .. " / " .. tostring(id and shows(id))) end end
+    same(eatS, 1, "the same rows as the food list") same(eatS, 3, "and the potion list") same(drinkS, 1, "and the water list")
+    hit(best) check(shows(best):sub(1, 1) == " " and shows(other):sub(1, 2) == "1.", "the rest are renumbered: " .. shows(best) .. ", " .. shows(other)) same(eatS, 1, "still the same as the list") hit(best)
+    hit(best) check(icons() == start:gsub(best, best .. "x"), "gray, and it stays put: " .. icons()) want("Health", TIP .. "/castsequence [combat] reset=combat item:5512, item:1710\n/use [nocombat] item:" .. other, "food: on to the next")
+    hit(5512) want("Health", TIP .. "/use [combat] item:1710\n/use [nocombat] item:" .. other, "a healthstone") check(eatS.rows[3].what.text:find("turned off", 1, true) or eatS.rows[2].what.text:find("turned off", 1, true), "says why")
+    hit(1710) want("Health", TIP .. "/use [combat] item:929\n/use [nocombat] item:" .. other, "a potion") hit(8544) want("Bandage", "#showtooltip", "a bandage")
+    CanteenDB.buffFood = "always" bags(best, other, 1708) want("Health", TIP .. "/use [nocombat] item:" .. other, "whatever the buff food setting is") CanteenDB.buffFood = "never"
+    -- Gone and back again.
+    bags(other, 1708) check(icons():find(best .. "x") and icons():find("8544x"), "still listed when you have none: " .. icons()) local gone for _, b in ipairs(page.rows) do if b.shown and b.entry.id == best then gone = b end end check(gone.number.text == "" and gone.icon.texture ~= nil and gone.name.text == ITEMS[best][1] and gone.why.text == "none in your bags", "with its name and icon")
+    bags(best, other, 1708) check(icons():find(best .. "x"), "still off when you get more: " .. icons()) want("Health", TIP .. "/use [nocombat] item:" .. other, "and still not eaten")
+    fire("PLAYER_LOGIN") fire("PLAYER_ENTERING_WORLD") pass(3) want("Health", TIP .. "/use [nocombat] item:" .. other, "still off after a reload") check(CanteenDB.skipped[best] and CanteenDB.skipped[best].group == 1, "saved")
+    CanteenFrame.reset.scripts.OnClick(CanteenFrame.reset) asking.OnAccept() pass(1) check(CanteenDB.skipped[best] ~= nil, "resetting the settings leaves it off")
+    hit(other) check(eatS.rows[1].what.text:find("turned off", 1, true) or eatS.rows[1].what.text:find("Food", 1, true), "all your food is off: " .. eatS.rows[1].what.text) want("Health", TIP:gsub("\n$", ""), "so the button does nothing")
+    hit(other) for id in pairs({ [best] = 1, [5512] = 1, [1710] = 1, [8544] = 1 }) do check(CanteenDB.skipped[id] ~= nil, "off until clicked: " .. id) hit(id) end
+    check(next(CanteenDB.skipped) == nil and not icons():find("x"), "all back on: " .. icons()) want("Health", TIP .. "/use [nocombat] item:" .. best, "back to the best") check(icons() == "4594 4601 1708" or icons() == "4601 4594 1708", "and only what you carry: " .. icons())
+    combat = true hit(best) check(icons():find(best .. "x"), "goes gray right away in combat") want("Health", TIP .. "/use [nocombat] item:" .. best, "but the button waits") combat = false fire("PLAYER_REGEN_ENABLED") pass(1) want("Health", TIP .. "/use [nocombat] item:" .. other, "until it ends") hit(best)
+    local many = {} for id = 9201, 9212 do ITEMS[id] = { "Bread " .. id, 0, 5, "Use: Restores " .. id .. " health over 27 sec.  " .. MEAL .. "eating." } many[#many + 1] = id end local tall CanteenFrame.SetHeight = function(_, h) tall = h end bags(unpack(many)) local b = page.rows
+    check(b[1].at[2] == b[12].at[2] and b[12].at[3] == b[1].at[3] - 11 * 20 and b[12].number.text == "12.", "one under the other") check(tall == 440, "still fits: " .. tostring(tall))
+    for id = 9213, 9220 do ITEMS[id] = ITEMS[9201] many[#many + 1] = id end bags(unpack(many)) if #many > 16 then check(tall > 440 or not b[17] or not b[17].shown, "taller when it has to be: " .. tostring(tall)) end CanteenFrame.Tabs[1].scripts.OnClick() check(tall == 440, "and back on the other tabs") CanteenFrame.Tabs[3].scripts.OnClick()
+    bags(4594, 3729) check(shows(3729):sub(1, 1) == " " and shows(3729):find("= saved$") and not icons():find("x"), "saved buff food has no number: " .. shows(3729))
+    do -- why a row is gray
+        local old, line, said = GameTooltip.AddLine, nil, nil GameTooltip.AddLine = function(_, x) line = (line and line .. " / " or "") .. x end
+        local function tip(id) line = nil for _, b in ipairs(page.rows) do if b.shown and b.entry.id == id then b.scripts.OnEnter(b) end end return line end
+        check(tip(3729) == "Saved, because \"Eat buff food\" is set to Never. / Click to stop using this.", "set to Never: " .. tostring(line))
+        ITEMS[9301] = { "Catfish", 0, 5, "Use: Restores 500 health over 27 sec.  " .. MEAL .. "eating.  If you spend at least 10 seconds eating you will become well fed and gain 8 Fishing Skill for 15 min." }
+        ITEMS[9302] = { "Clams", 0, 5, "Use: Restores 500 health over 27 sec.  " .. MEAL .. "eating.  If you spend at least 10 seconds eating you will become well fed and gain 5 Stamina for 15 min." }
+        CanteenDB.buffNever, CanteenDB.buffRole = nil, nil CanteenDB.buffFood, CanteenDB.buffOrder = "unfed", nil fire("PLAYER_LOGIN") pass(3) bags(4594, 9301, 9302)
+        check(shows(9301) == " Catfish (5) = Fishing off" and icons():find("9301x") and shows(9302):find("^1%. Clams"), "says it's Fishing: " .. shows(9301) .. ", " .. shows(9302))
+        check(tip(9301) == "Skipped, because Fishing is under Don't Eat in your buff order. / Click to open your buff order.", "and the tooltip says where: " .. tostring(line))
+        if CanteenBuffOrder.shown then CanteenBuffOrder:Hide() end hit(9301) check(CanteenBuffOrder.shown and CanteenDB.skipped[9301] == nil and page.shown, "clicking opens the buff order") hit(9301) check(not CanteenBuffOrder.shown, "and closes it")
+        local function aura(on) wellFed = on fire("UNIT_AURA", "player") pass(1) end aura(true) check(shows(9302):find("= saved$") and tip(9302) == "Saved for when you aren't Well Fed. / Click to stop using this." and shows(9301):find("Fishing off"), "once Well Fed: " .. shows(9302) .. ", " .. tostring(line)) aura(false)
+        hit(9302) check(shows(9302):find("+5 Stamina", 1, true) and tip(9302) == "Turned off. Click to use it again.", "one you clicked: " .. tostring(line)) hit(9302)
+        GameTooltip.AddLine = old CanteenDB.buffFood = "never" pass(1)
+    end
+    bags() check(icons() == "", "empty bags")
+    CanteenFrame.Tabs[1].scripts.OnClick() bags(4594, 1708) local name = eatS.rows[1].hover
+    name.scripts.OnMouseUp(name, "RightButton") check(tabNow == 1, "not with a right-click") name.scripts.OnMouseUp(name, "LeftButton") check(tabNow == 3 and page.shown and icons() == "4594 1708", "clicking a name opens the tab: " .. icons())
+    CanteenFrame.Tabs[1].scripts.OnClick()
+end
+
+-- A class without mana, and full macro lists.
+maxMana = 0 bags(1708, 3827) want("Mana", "#showtooltip", "no mana bar")
+said = {} macros = {} for i = 1, 120 do macros[i] = { name = "x" .. i, body = "" } end
+fire("BAG_UPDATE_DELAYED") pass(1)
+check(#macros == 120 and #said == 1, "full macro list says so once, said " .. #said)
+realPrint(("%d checks: %s"):format(checks, fails == 0 and "ALL PASSED" or fails .. " FAILED"))
