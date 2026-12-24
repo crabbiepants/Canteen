@@ -4,6 +4,29 @@ A World of Warcraft addon for WoW Forever (Interface 16001, Lua 5.1). It keeps t
 
 It does one thing and does it well. Setup is: drag three icons to your bars. Keep it that way.
 
+## Start here
+
+Everything you need is in this repo, whatever tool or computer you're on. Don't leave anything important only in a chat.
+
+- [docs/next.md](docs/next.md): where things stand, what's planned, and what hasn't been tried in the game. Read it first, and keep it current.
+- [docs/decisions.md](docs/decisions.md): what was decided and why, and what was left out. Check it before suggesting a feature, and add new decisions.
+- [docs/releasing.md](docs/releasing.md): how a version gets from GitHub to CurseForge.
+- [docs/curseforge-page.md](docs/curseforge-page.md): the text for the CurseForge page.
+
+Two skills are plain instructions any tool can follow. If yours doesn't load them by itself, read the file:
+
+- `.cursor/skills/see-game/SKILL.md`: take a picture of the running game to check how something looks.
+- `.cursor/skills/update-pictures/SKILL.md`: keep the pictures in the readme and on CurseForge up to date.
+
+`CLAUDE.md` only points here, so change this file and not that one. `.cursor/permissions.json` tells Cursor what it can do without asking. In any other tool, the rules here are what counts.
+
+## Working with the owner
+
+- Answer in plain words, short, with the point first. Say what changed and what to try in the game.
+- Do the work instead of handing over steps. Use `gh` for GitHub, and the browser only for what can't be done another way.
+- Look things up before saying them. If something was wrong, say so.
+- Ask before force pushing, deleting files outside this project, or changing GitHub repo settings.
+
 ## Before you add anything
 
 - Does it help someone eat, drink, heal or restock with these buttons? If not, it doesn't belong here. No junk selling, no unit frames, no extras.
@@ -65,6 +88,22 @@ lua tests/canteen.lua MAGE
 
 On Windows, `tools\install.ps1` runs both and, if they pass, copies the addon into the game. Then type `/reload`. Changes to `Canteen.toc` or `Logo.tga` need a game restart.
 
+## On a new computer
+
+You need Git, Lua 5.1 (as `lua`) and the [GitHub CLI](https://cli.github.com), signed in as `crabbiepants` and not a work account. The tests run anywhere. `tools\install.ps1` and `tools\see.ps1` need Windows and the game.
+
+After cloning, run these once in the main folder. They set the right name on commits and turn on the checks in `tools/hooks`, which stop work emails, force pushes and merge commits:
+
+```
+git config user.name crabbiepants
+git config user.email "$(git log -1 --format=%ae v1.0)"
+git config core.hooksPath tools/hooks
+git config pull.rebase true
+git config merge.ff only
+```
+
+Never skip those checks with `--no-verify`.
+
 ## Files
 
 - This folder is the original. Edit here, not in the game's AddOns folder.
@@ -76,7 +115,8 @@ On Windows, `tools\install.ps1` runs both and, if they pass, copies the addon in
 - Run the tests before every commit. Write commit messages as a short sentence about what changed for the player.
 - Keep the history in a straight line, with no merge commits. Squash or rebase pull requests, and rebase a branch onto `main` instead of merging `main` into it.
 - Commit, push, tag or upload to CurseForge only when asked.
-- To release, set the version in `Canteen.toc`, put that version's notes in `CHANGELOG.md` (only the newest version goes in there), and push a matching tag like `v1.1`. `.github/workflows/release.yml` tests it and uploads it to CurseForge.
-- Pushing a `v` tag publishes to players. Only do it when asked to release. To practice, run the Release workflow by hand. It never uploads.
+- Everyday changes go straight to `main`. Use a branch for bigger experiments, and a pull request only if the owner wants to look it over.
+- Pushing a `v` tag publishes to players, through `.github/workflows/release.yml`. Only do it when asked to release, and follow [docs/releasing.md](docs/releasing.md).
+- Never put the CurseForge token, or any other key, in a file, a commit or a chat.
 - New files that aren't part of the addon go in the `ignore` list in `.pkgmeta`.
 - Don't put real names, email addresses or anything about an employer in the code, commits or public pages. The author is `crabbiepants`.

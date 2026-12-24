@@ -5,7 +5,7 @@ description: Compares Canteen's pictures in the readme and on CurseForge with ho
 
 # Update the pictures
 
-The originals are in `images`, and the readme shows all of them. Taking them uses `tools/see.ps1`, so read the `see-game` skill first and follow its rules: only look, never click or type in the game.
+The originals are in `images`, and the readme shows all of these. Taking them uses `tools/see.ps1`, so read the `see-game` skill first and follow its rules: only look, never click or type in the game.
 
 | File | Title on CurseForge | What the user opens |
 | --- | --- | --- |
@@ -21,7 +21,9 @@ The originals are in `images`, and the readme shows all of them. Taking them use
 The last two and `glow.png` are cut from the user's own Print Screens, since they're about timing.
 "Show fewer tooltips" is unticked in all of them, because that's what new players see. The first two can come from one shot with Buff order open.
 
-Copies named by title, like `6 See what's next.png`, are in `OneDrive\OneNote notebooks\Canteen\Canteen pictures`.
+`before-after.png` is `glow.png` and `well-fed.png` side by side. It's only for the CurseForge page. Remake it when either one changes.
+
+The owner's main PC also has copies named by title, like `6 See what's next.png`, in `OneDrive\OneNote notebooks\Canteen\Canteen pictures`. If that folder isn't there, skip it. `images` is what counts.
 
 ## 1. Find what's out of date
 
@@ -53,6 +55,6 @@ Open the old and new pictures and compare by eye. Different items, counts and sc
 
 Once the user likes them, copy the new ones over `images` and the OneDrive copies. Check that the readme's descriptions of the pictures still fit. Commit only when asked.
 
-CurseForge is public, so ask before changing it, and wait until the version in the pictures is the one players can download. There, in the browser, replace the picture in the gallery, keeping its title, caption and star. The description uses two of them, `window.png` and `tooltip.png`, by link, so point those at the new pictures before deleting the old ones. Then check the page.
+CurseForge is public, so ask before changing it, and wait until the version in the pictures is the one players can download. There, in the browser, replace the picture in the gallery, keeping its title, caption and star. The description also uses pictures from the gallery, by link, so point those at the new ones before deleting the old ones. `docs/curseforge-page.md` shows which go where. Then check the page.
 
 Finish by saying which pictures changed, which didn't, and which still need taking.

@@ -1,0 +1,78 @@
+<!-- The text for Canteen's CurseForge page, for 1.1. It isn't on the page yet. It's the readme without the GitHub parts, so change both together. How to put it up is in releasing.md. -->
+
+**Need health? Hit one button. Need mana? Hit the other.** You don't have to think about it.
+
+In a fight or out of one, Canteen has already picked the best thing in your bags. When you find something better or run out, the buttons keep up on their own. There's a third one for bandages.
+
+![](../images/window.png)
+
+## Setup
+
+1. Log in. The Canteen window opens by itself the first time. After that, type `/canteen`.
+2. Drag the three icons onto your action bars.
+3. Want keys for them? Click the key button beside an icon, point at the glowing button on your bar and press the key.
+
+That's all you need to know. The rest is here if you're curious, or picky about your food.
+
+## The buttons
+
+- **Health:** your best food. In combat, your healthstone, then a healing potion.
+- **Mana:** your best water. In combat, a mana potion. Mages use their mana gem first.
+- **Bandage:** your best bandage, on you or on the friend under your mouse. Pressing again while it's healing doesn't restart it.
+
+Rather save your potions? Under **Use in combat**, pick **Healthstone only** for Health, or **Nothing** for either one.
+
+Here they are in the middle of a fight. Mana and Health have switched to potions on their own:
+
+![](../images/fight.png)
+
+### See what's next
+
+Point at a button on your bar. The tooltip lists what it will use, in order, from what's in your bags.
+
+![](../images/tooltip.png)
+
+## How it picks
+
+1. In a battleground, that battleground's food and water go first, since they're useless anywhere else.
+2. Conjured food and water go next, because they're free.
+3. After that, it's whatever restores the most.
+
+Potions that restore more than your full health or mana go last, so they aren't wasted. If your healthstone is on cooldown when a fight starts, your potion goes first. Anything you can't use yet is skipped.
+
+### Buff food
+
+Canteen leaves buff food alone until you say otherwise. Set **Eat buff food** to **When I'm not Well Fed**, and it eats that first, then goes back to plain food once you have the buff. The button shines when buff food is next.
+
+On the left, buff food is next. On the right, you're Well Fed and it's back to plain food:
+
+![](../images/before-after.png)
+
+The buff order starts with what suits your class and talents. Pick another role, or drag the buffs into your own order. If you have the Forever Leveling BiS addon, Canteen uses its numbers for your level.
+
+![](../images/buff-order.png)
+
+### Don't Use
+
+Saving something? Click it on the **Don't Use** tab, and your buttons leave it alone until you click it again.
+
+![](../images/dont-use.png)
+
+## Running low
+
+There's an optional banner for when you're short on supplies. It's off until you turn it on. In town, it lists what to restock. Anywhere else, it shows once when you're under half of what you like to carry, and never in combat.
+
+![](../images/restock.png)
+
+## Why I made it
+
+I like simple addons that do one thing and do it well. I wanted this one to be easy to use, look like it came with the game, and not be bloated with yet another "Sell junk" feature.
+
+## Good to know
+
+- Canteen is made for WoW Forever, and only works in English.
+- The game doesn't let macros change in combat. If something runs out mid-fight, the button moves on when the fight ends.
+- The buttons are three normal macros, so Canteen needs three free spots in your general macros.
+- This is a beta, and I play a druid. If you play a mage, congratulations, you're testing the mana gems.
+- If something's off, leave a comment with your class, level and what you pressed. "It's broken" is harder to fix.
+- Open source under the MIT license.

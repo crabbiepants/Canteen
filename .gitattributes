@@ -1,0 +1,2 @@
+# Git can't run these with Windows line endings.
+tools/hooks/* text eol=lf
