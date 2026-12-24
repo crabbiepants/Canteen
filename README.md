@@ -5,7 +5,7 @@
 <h1 align="center">Canteen</h1>
 
 <p align="center">
-  Three buttons that always use the best food, water, potions and bandages in your bags.<br>
+  One button for health, one for mana. It works out the rest.<br>
   An addon for World of Warcraft: Forever.
 </p>
 
@@ -16,13 +16,27 @@
   <a href="#good-to-know">Good to know</a>
 </p>
 
-A mage just handed you a stack of Conjured Mineral Water. You hit your drink key and start sipping Ice Cold Milk, because that's what's on your bar.
+**Need health? Hit one button. Need mana? Hit the other.** You don't have to think about it.
 
-Canteen fixes that. You put three buttons on your bars once, and they keep up with your bags from then on.
+In a fight or out of one, Canteen has already picked the best thing in your bags. When you find something better or run out, the buttons keep up on their own. There's a third one for bandages.
 
 <p align="center">
   <img src="images/window.png" alt="The Canteen window, with buttons for health, mana and bandages" width="600">
 </p>
+
+## Install
+
+Get it from [CurseForge](https://www.curseforge.com/wow/addons/canteen).
+
+To install it by hand, put `Canteen.lua`, `Canteen.toc` and `Logo.tga` in `World of Warcraft\_forever_\Interface\AddOns\Canteen`, then restart the game.
+
+## Setup
+
+1. Log in. The Canteen window opens by itself the first time. After that, type `/canteen`.
+2. Drag the three icons onto your action bars.
+3. Want keys for them? Click the key button beside an icon, point at the glowing button on your bar and press the key.
+
+That's all you need to know. The rest is here if you're curious, or picky about your food.
 
 ## The buttons
 
@@ -93,20 +107,6 @@ There's an optional banner for when you're short on supplies. It's off until you
 <p align="center">
   <img src="images/restock.png" alt="The Restocking tab, with the Low on supplies banner beside it" width="720">
 </p>
-
-## Install
-
-Get it from [CurseForge](https://www.curseforge.com/wow/addons/canteen).
-
-To install it by hand, put `Canteen.lua`, `Canteen.toc` and `Logo.tga` in `World of Warcraft\_forever_\Interface\AddOns\Canteen`, then restart the game.
-
-## Setup
-
-1. Log in. The Canteen window opens by itself the first time. After that, type `/canteen`.
-2. Drag the three icons onto your action bars.
-3. Want keys for them? Click the key button beside an icon, point at the glowing button on your bar and press the key.
-
-That's it. If you change a setting later, the buttons update themselves.
 
 ## Good to know
 
