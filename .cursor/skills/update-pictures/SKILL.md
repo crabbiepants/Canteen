@@ -5,17 +5,20 @@ description: Compares Canteen's pictures in the readme and on CurseForge with ho
 
 # Update the pictures
 
-The originals are in `images`. Taking them uses `tools/see.ps1`, so read the `see-game` skill first and follow its rules: only look, never click or type in the game.
+The originals are in `images`, and the readme shows all of them. Taking them uses `tools/see.ps1`, so read the `see-game` skill first and follow its rules: only look, never click or type in the game.
 
 | File | Title on CurseForge | What the user opens |
 | --- | --- | --- |
-| `window.png` (readme) | Drag the buttons to your bars | Buttons tab. The icons only shine while they're off the bars |
+| `window.png` | Drag the buttons to your bars | Buttons tab. The icons only shine while they're off the bars |
 | `buff-order.png` | Choose your buff food order | Buttons tab, Eat buff food on "When I'm not Well Fed", then Buff order |
 | `glow.png` | Shines when buff food is next | The three buttons on the bars, with buff food and no Well Fed |
 | `dont-use.png` | Pick what you don't want used | Don't Use tab, with one or two things turned off |
 | `restock.png` | Choose when to restock | Restocking tab, then Test banner, dragged next to the window |
-| `tooltip.png` (readme) | See what's next | Mouse on the Mana button on the bars, no keys showing |
+| `tooltip.png` | See what's next | Mouse on the Mana button on the bars, no keys showing |
+| `well-fed.png` | Only in the readme | The same as `glow.png`, right after getting Well Fed |
+| `fight.png` | Only in the readme | In combat, mouse on the Mana button |
 
+The last two and `glow.png` are cut from the user's own Print Screens, since they're about timing.
 "Show fewer tooltips" is unticked in all of them, because that's what new players see. The first two can come from one shot with Buff order open.
 
 Copies named by title, like `6 See what's next.png`, are in `OneDrive\OneNote notebooks\Canteen\Canteen pictures`.

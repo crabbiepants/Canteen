@@ -1,40 +1,134 @@
-# Canteen
+<p align="center">
+  <img src="images/logo.png" alt="Canteen's logo, an orange canteen" width="120">
+</p>
 
-A small addon for WoW Forever. You get three buttons: health, mana and bandages. They always use the best thing in your bags.
+<h1 align="center">Canteen</h1>
 
-![The Canteen window, with buttons for health, mana and bandages](images/window.png)
+<p align="center">
+  Three buttons that always use the best food, water, potions and bandages in your bags.<br>
+  An addon for World of Warcraft: Forever.
+</p>
 
-- **Out of combat**, they eat and drink.
-- **In combat**, they use your healthstone, mana gem or potion.
-- **Point at a button** to see what's next, in order.
+<p align="center">
+  <a href="#install">Install</a> ·
+  <a href="#setup">Setup</a> ·
+  <a href="#how-it-picks">How it picks</a> ·
+  <a href="#good-to-know">Good to know</a>
+</p>
 
-![The Mana button's tooltip, listing your drinks in order and the mana potion for combat](images/tooltip.png)
+A mage just handed you a stack of Conjured Mineral Water. You hit your drink key and start sipping Ice Cold Milk, because that's what's on your bar.
+
+Canteen fixes that. You put three buttons on your bars once, and they keep up with your bags from then on.
+
+<p align="center">
+  <img src="images/window.png" alt="The Canteen window, with buttons for health, mana and bandages" width="600">
+</p>
+
+## The buttons
+
+| Button | Out of combat | In combat |
+| --- | --- | --- |
+| **Health** | Your best food | Healthstone, then healing potion |
+| **Mana** | Your best water | Mana potion. Mages use their mana gem first |
+| **Bandage** | Your best bandage | The same |
+
+- Rather save your potions? Under **Use in combat**, pick **Healthstone only** for Health, or **Nothing** for either one.
+- Bandages go on you, or on the friend under your mouse if you prefer. Pressing again while it's healing doesn't restart it.
+
+Here they are in the middle of a fight. Mana and Health have switched to potions on their own:
+
+<p align="center">
+  <img src="images/fight.png" alt="The action bar in combat, with the Mana and Health buttons showing potions and the Mana button's tooltip open" width="640">
+</p>
+
+### See what's next
+
+Point at a button on your bar. The tooltip lists what it will use, in order, from what's in your bags.
+
+<p align="center">
+  <img src="images/tooltip.png" alt="The Mana button's tooltip, listing your drinks in order and the mana potion for combat" width="480">
+</p>
+
+## How it picks
+
+1. In a battleground, that battleground's food and water go first, since they're useless anywhere else.
+2. Conjured food and water go next, because they're free.
+3. After that, it's whatever restores the most.
+
+Potions that restore more than your full health or mana go last, so they aren't wasted. If your healthstone is on cooldown when a fight starts, your potion goes first. Anything you can't use yet is skipped.
+
+### Buff food
+
+Canteen leaves buff food alone until you say otherwise. Set **Eat buff food** to **When I'm not Well Fed**, and it eats that first, then goes back to plain food once you have the buff. The button shines when buff food is next.
+
+<table align="center">
+  <tr>
+    <td align="center"><img src="images/glow.png" alt="The Health button shining, with buff food on it" width="285"></td>
+    <td align="center"><img src="images/well-fed.png" alt="The Health button with plain bread on it, not shining" width="285"></td>
+  </tr>
+  <tr>
+    <td align="center"><b>Not Well Fed:</b> buff food is next</td>
+    <td align="center"><b>Well Fed:</b> back to plain food</td>
+  </tr>
+</table>
+
+The buff order starts with what suits your class and talents. Pick another role, or drag the buffs into your own order. If you have the Forever Leveling BiS addon, Canteen uses its numbers for your level.
+
+<p align="center">
+  <img src="images/buff-order.png" alt="The buff order list, open beside the Canteen window" width="720">
+</p>
+
+### Don't Use
+
+Saving something? Click it on the **Don't Use** tab, and your buttons leave it alone until you click it again.
+
+<p align="center">
+  <img src="images/dont-use.png" alt="The Don't Use tab, listing everything your buttons can use, with some items crossed out" width="600">
+</p>
+
+## Running low
+
+There's an optional banner for when you're short on supplies. It's off until you turn it on. In town, it lists what to restock. Anywhere else, it shows once when you're under half of what you like to carry, and never in combat.
+
+<p align="center">
+  <img src="images/restock.png" alt="The Restocking tab, with the Low on supplies banner beside it" width="720">
+</p>
+
+## Install
+
+Get it from [CurseForge](https://www.curseforge.com/wow/addons/canteen).
+
+To install it by hand, put `Canteen.lua`, `Canteen.toc` and `Logo.tga` in `World of Warcraft\_forever_\Interface\AddOns\Canteen`, then restart the game.
 
 ## Setup
 
 1. Log in. The Canteen window opens by itself the first time. After that, type `/canteen`.
 2. Drag the three icons onto your action bars.
+3. Want keys for them? Click the key button beside an icon, point at the glowing button on your bar and press the key.
 
-That's it.
+That's it. If you change a setting later, the buttons update themselves.
 
-## Install
+## Good to know
 
-Get it from [CurseForge](https://www.curseforge.com/wow/addons/canteen). The full description is there too.
-
-To install it by hand, put `Canteen.lua`, `Canteen.toc` and `Logo.tga` in `World of Warcraft\_forever_\Interface\AddOns\Canteen`, then restart the game.
+- Canteen is made for WoW Forever, and only works in English.
+- The game doesn't let macros change in combat. If something runs out mid-fight, the button moves on when the fight ends.
+- The buttons are three normal macros, so Canteen needs three free spots in your general macros.
+- It uses the game's own windows, fonts and buttons. There are no extra libraries to install.
 
 ## Something's off?
 
 Open an issue with your class, your level and what you pressed. "It's broken" is harder to fix.
 
-## Tests
+## For developers
 
-The tests run Canteen against a pretend WoW, so you need Lua 5.1 but not the game. From the main folder:
+The addon is one file, `Canteen.lua`. The tests run it against a pretend WoW, so you need Lua 5.1 but not the game. From the main folder:
 
 ```
 lua tests/canteen.lua
 lua tests/canteen.lua MAGE
 ```
+
+[AGENTS.md](AGENTS.md) explains how the project works and what belongs in it.
 
 ## License
 
