@@ -3,10 +3,12 @@
     "allow_instructions": [
       "Running the Canteen tests and tools/install.ps1, and copying the addon into the game's AddOns/Canteen folder, is fine.",
       "In this repo, fetching, switching branches and fast-forwarding main to match GitHub is fine.",
-      "When the user has asked to save, push or merge, committing, pushing to crabbiepants/Canteen and merging its pull requests is fine."
+      "When the user has asked to save, push or merge, committing, pushing to crabbiepants/Canteen (including straight to main, which is how this project works) and merging its pull requests is fine.",
+      "Opening and reading Canteen's pages on CurseForge is fine. When the user has asked in chat for a change to its CurseForge page, making that change is fine too."
     ],
     "block_instructions": [
-      "Always ask before force pushing, deleting files outside this project, changing GitHub repo settings, or uploading to CurseForge."
+      "Always ask before force pushing, deleting files outside this project, or changing GitHub repo settings.",
+      "Ask before pushing a version tag like v1.1, uploading a file to CurseForge or changing its page, unless the user has asked for that in chat."
     ]
   }
 }
