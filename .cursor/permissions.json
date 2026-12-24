@@ -1,0 +1,12 @@
+{
+  "autoRun": {
+    "allow_instructions": [
+      "Running the Canteen tests and tools/install.ps1, and copying the addon into the game's AddOns/Canteen folder, is fine.",
+      "In this repo, fetching, switching branches and fast-forwarding main to match GitHub is fine.",
+      "When the user has asked to save, push or merge, committing, pushing to crabbiepants/Canteen and merging its pull requests is fine."
+    ],
+    "block_instructions": [
+      "Always ask before force pushing, deleting files outside this project, changing GitHub repo settings, or uploading to CurseForge."
+    ]
+  }
+}

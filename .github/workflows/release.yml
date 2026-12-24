@@ -1,0 +1,59 @@
+# A tag like v1.1 tests Canteen and uploads it to CurseForge.
+# Run by hand from the Actions tab, it does the same but never uploads.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Check the version, notes and token
+        if: github.event_name == 'push'
+        env:
+          CF_API_KEY: ${{ secrets.CF_API_KEY }}
+        run: |
+          stop() { echo "::error::$1"; exit 1; }
+          version=$(sed -n 's/^## Version: *//p' Canteen.toc | tr -d '\r')
+          [ "$GITHUB_REF_NAME" = "v$version" ] || stop "The tag is $GITHUB_REF_NAME, but Canteen.toc says $version."
+          grep -qxF "## $version" CHANGELOG.md || stop "CHANGELOG.md has no notes for $version."
+          # Without a token the packager skips the upload and still says it worked.
+          [ -n "$CF_API_KEY" ] || stop "The CF_API_KEY secret is missing."
+
+      - name: Test
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq lua5.1
+          lua5.1 tests/canteen.lua
+          lua5.1 tests/canteen.lua MAGE
+
+      - name: Build the zip
+        uses: BigWigsMods/packager@01e8631a69c69d7654c788d152630d5fed9e3812 # v2.7.0
+        with:
+          args: -d
+          pandoc: "false"
+
+      - name: Check that only the addon is in the zip
+        run: |
+          printf 'Canteen/%s\n' Canteen.lua Canteen.toc LICENSE.txt Logo.tga > expected.txt
+          unzip -Z1 .release/*.zip | grep -v '/$' | LC_ALL=C sort > actual.txt
+          diff expected.txt actual.txt
+          rm expected.txt actual.txt
+
+      - name: Upload to CurseForge
+        if: github.event_name == 'push'
+        uses: BigWigsMods/packager@01e8631a69c69d7654c788d152630d5fed9e3812 # v2.7.0
+        with:
+          pandoc: "false"
+        env:
+          CF_API_KEY: ${{ secrets.CF_API_KEY }}

@@ -425,7 +425,7 @@ if CLASS == "MAGE" then
     bags(8077, 3827) status(drinkS, "Out of combat: Best water: Conjured Mineral Water (5) / In combat: Mana gem: none in your bags")
     click("drinkFight", "none")
     realPrint(("mage, %d checks: %s"):format(checks, fails == 0 and "ALL PASSED" or fails .. " FAILED"))
-    os.exit(fails)
+    os.exit(fails == 0 and 0 or 1)
 end
 bags(1708, 5513) check(not body("Mana"):find("5513"), "only mages use gems")
 bags(1710, 929, 3827, 1708, 4594, 3729, 5512, 8544)

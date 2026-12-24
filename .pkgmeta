@@ -1,0 +1,14 @@
+package-as: Canteen
+
+manual-changelog:
+  filename: CHANGELOG.md
+  markup-type: markdown
+
+ignore:
+  - images
+  - tests
+  - tools
+  - AGENTS.md
+  - CHANGELOG.md
+  - CLAUDE.md
+  - README.md

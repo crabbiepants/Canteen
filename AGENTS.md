@@ -75,5 +75,7 @@ On Windows, `tools\install.ps1` runs both and, if they pass, copies the addon in
 - Run the tests before every commit. Write commit messages as a short sentence about what changed for the player.
 - Keep the history in a straight line, with no merge commits. Squash or rebase pull requests, and rebase a branch onto `main` instead of merging `main` into it.
 - Commit, push, tag or upload to CurseForge only when asked.
-- The version is in `Canteen.toc`. Tag releases like `v1.0`, matching what was uploaded.
+- To release, set the version in `Canteen.toc`, put that version's notes in `CHANGELOG.md` (only the newest version goes in there), and push a matching tag like `v1.1`. `.github/workflows/release.yml` tests it and uploads it to CurseForge.
+- Pushing a `v` tag publishes to players. Only do it when asked to release. To practice, run the Release workflow by hand. It never uploads.
+- New files that aren't part of the addon go in the `ignore` list in `.pkgmeta`.
 - Don't put real names, email addresses or anything about an employer in the code, commits or public pages. The author is `crabbiepants`.
