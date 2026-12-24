@@ -1,0 +1,2372 @@
+-- Keeps three macros pointed at the best consumables in your bags. Macros can't change in combat, so
+-- everything is worked out before a fight. Items are read from their own descriptions (English client).
+
+local MACROS = { mana = "Canteen Mana", health = "Canteen Health", bandage = "Canteen Bandage" }
+local ICON = "INV_Misc_QuestionMark"
+local MAX_GENERAL_MACROS = 120
+
+local DEFAULTS = {
+    buffFood = "never",        -- or "always": like any other food, or "unfed": only while you aren't Well Fed
+    eatFight = "healing",      -- the health button in combat: "none" or "healing"
+    drinkFight = "mana",       -- the mana button in combat: "none" or "mana"
+    healWith = "stone-potion", -- or "stone": healthstones only
+    manaWith = "gem-potion",   -- mages: or "gem": mana gems only
+    lowBanner = false,         -- low supplies: in town, or once you're under half of what you like to carry
+    lowFood = 20,              -- how many you like to carry: a stack, or half of one for bandages
+    lowWater = 20,
+    lowHealing = 5,
+    lowMana = 5,
+    lowBandage = 10,
+    lowFoodOn = true,          -- whether running low on it counts at all
+    lowWaterOn = true,
+    lowHealingOn = true,
+    lowManaOn = true,
+    lowBandageOn = true,
+    fewerTips = false,         -- hides the tooltips that explain things
+    bandageOn = "me",          -- or "friend": the one under the mouse, then me
+}
+
+local IS_MAGE = select(2, UnitClass("player")) == "MAGE" -- only mages can use mana gems
+
+local db
+local plan = {}
+local window, shine, refreshWindow, remindIfNew, showUpdated, toggleWindow, openRestocking
+local clicked -- the macro whose setting you just changed, until it's written
+
+local function say(text) print("|cffff7d0aCanteen:|r " .. text) end
+
+local function plainNumber(value)
+    if value == nil or (issecretvalue and issecretvalue(value)) then return nil end
+    return tonumber(value)
+end
+
+-- Reading items --------------------------------------------------------------------------------
+
+-- How much of "health", "mana", "life" or "damage" a description gives. most: your maximum, for percentages.
+local function amount(text, word, most)
+    local value
+    local low, high = text:match("(%d[%d%.]*) to (%d[%d%.]*) [%a ]-" .. word)
+    if low then
+        value = (low + high) / 2
+    else
+        local percent = text:match("([%d%.]+)%% [%a ]-" .. word)
+        value = percent and tonumber(percent) and percent * most / 100
+            or tonumber((text:match("(%d[%d%.]*) [%a ]-" .. word))) -- some say "1679.4 mana"
+    end
+    if not value then return 0 end
+    local seconds = text:match("per second for (%d+) sec") or text:match("every second for (%d+) sec")
+    return seconds and value * seconds or value
+end
+
+-- What food can give you along with Well Fed, in the order it starts out, each with a spell that has a fitting icon.
+local BONUSES = {
+    { name = "Stamina", spell = 1243 },         -- Power Word: Fortitude
+    { name = "Strength", spell = 8118 },        -- Scroll of Strength
+    { name = "Agility", spell = 8115 },         -- Scroll of Agility
+    { name = "Attack power", spell = 6673 },    -- Battle Shout
+    { name = "Critical strike", spell = 1719 }, -- Recklessness
+    { name = "Armor", spell = 465 },            -- Devotion Aura
+    { name = "Spell damage", spell = 12042 },   -- Arcane Power
+    { name = "Healing power", spell = 2061 },   -- Flash Heal
+    { name = "Intellect", spell = 1459 },       -- Arcane Intellect
+    { name = "Spirit", spell = 14752 },         -- Divine Spirit
+    { name = "Fishing", spell = 7620 },
+}
+local BONUS = {} -- the same, by key
+for _, bonus in ipairs(BONUSES) do
+    bonus.key = bonus.name:lower()
+    BONUS[bonus.key] = bonus
+end
+
+local NEVER = "never" -- its spot in the buff order: the buffs after it are ones you don't want
+local buffOrder = {} -- the order in use: the one for your talents, for a role you picked, or your own
+local buffRoles = {} -- the roles your class can pick: { key, name, what gives the tooltip }
+local orderReason = "" -- why it's that one, to show in the list
+local checkBuffOrder
+do
+    -- Where the buff order starts out for each kind of character. Bonuses that aren't listed go after these.
+    local STRONG = { "strength", "stamina", "attack power", "critical strike", "agility" }
+    local CAT = { "strength", "agility", "stamina", "attack power", "critical strike" }
+    local QUICK = { "agility", "attack power", "stamina", "critical strike", "strength" }
+    local TANK = { "stamina", "armor", "strength", "agility" }
+    local CASTER = { "spell damage", "intellect", "stamina", "critical strike", "spirit" }
+    local HEALER = { "healing power", "spirit", "intellect", "stamina" }
+    -- By class, for when no talent tree is ahead.
+    local BY_CLASS = {
+        WARRIOR = STRONG, PALADIN = STRONG, ROGUE = QUICK, HUNTER = QUICK, DRUID = CAT, SHAMAN = CAT,
+        MAGE = CASTER, WARLOCK = CASTER, PRIEST = HEALER,
+    }
+    -- By talent tree, where it differs from the class. These are the game's skill line IDs, the same in every language.
+    local BY_TREE = {
+        [257] = TANK,                    -- Warrior: Protection
+        [594] = HEALER, [267] = TANK,    -- Paladin: Holy, Protection
+        [574] = CASTER, [573] = HEALER,  -- Druid: Balance, Restoration
+        [375] = CASTER, [374] = HEALER,  -- Shaman: Elemental, Restoration
+        [78] = CASTER,                   -- Priest: Shadow
+    }
+
+    -- The ones you can pick yourself.
+    local MINE = select(2, UnitClass("player"))
+    local ROLES = {
+        melee = { "Melee damage", BY_CLASS[MINE] }, ranged = { "Ranged damage", QUICK },
+        tank = { "Tanking", TANK }, heal = { "Healing", HEALER }, cast = { "Casting", CASTER },
+    }
+    local CLASS_ROLES = {
+        WARRIOR = { "melee", "tank" }, PALADIN = { "melee", "tank", "heal" }, ROGUE = { "melee" }, HUNTER = { "ranged" },
+        DRUID = { "melee", "tank", "heal", "cast" }, SHAMAN = { "melee", "tank", "heal", "cast" },
+        MAGE = { "cast" }, WARLOCK = { "cast" }, PRIEST = { "heal", "cast" },
+    }
+
+    -- The addon Forever Leveling BiS works out what each stat is worth at your level, and lets other addons ask. If you
+    -- have it, its numbers set the order and the ones above only fill in the rest.
+    -- Its specs: { key, role, talent tree, name }. The first one that fits is used, unless you picked another in it.
+    local SPECS = ({
+        WARRIOR = { { "arms", "melee", 26, "Arms" }, { "fury", "melee", 256, "Fury" }, { "protection", "tank", 257, "Protection" } },
+        PALADIN = { { "retribution", "melee", 184, "Retribution" }, { "protection", "tank", 267, "Protection" }, { "holy", "heal", 594, "Holy" } },
+        HUNTER = {
+            { "marksmanship", "ranged", 163, "Marksmanship" }, { "beastmastery", "ranged", 50, "Beast Mastery" },
+            { "survival", "ranged", 51, "Survival" }, { "survivalmelee", "melee", 51, "Melee Survival" },
+        },
+        ROGUE = { { "combat", "melee", 38, "Combat" }, { "assassination", "melee", 253, "Assassination" }, { "subtlety", "melee", 39, "Subtlety" } },
+        PRIEST = { { "holy", "heal", 56, "Holy" }, { "discipline", "heal", 613, "Discipline" }, { "shadow", "cast", 78, "Shadow" } },
+        SHAMAN = { { "enhancement", "melee", 373, "Enhancement" }, { "elemental", "cast", 375, "Elemental" }, { "restoration", "heal", 374, "Restoration" } },
+        MAGE = { { "frost", "cast", 6, "Frost" }, { "fire", "cast", 8, "Fire" }, { "arcane", "cast", 237, "Arcane" } },
+        WARLOCK = { { "affliction", "cast", 355, "Affliction" }, { "demonology", "cast", 354, "Demonology" }, { "destruction", "cast", 593, "Destruction" } },
+        DRUID = {
+            { "feral", "melee", 134, "Cat" }, { "bear", "tank", 134, "Bear" }, { "balance", "cast", 574, "Balance" },
+            { "restoration", "heal", 573, "Restoration" },
+        },
+    })[MINE] or {}
+    -- What level 35 food gives, to compare 15 Agility with 1% crit. At other levels they grow about the same.
+    local TYPICAL = {
+        stamina = 15, strength = 15, agility = 15, intellect = 15, spirit = 15, armor = 150,
+        ["attack power"] = 30, ["critical strike"] = 1, ["spell damage"] = 22, ["healing power"] = 33,
+    }
+
+    -- The order its numbers give, best first, and the name of the spec. nil if it has nothing for you.
+    local function levelingOrder(role, tree)
+        local api = ForeverLevelingBiS_API
+        if not api or (api.version or 0) < 7 then return nil end
+        local picked = api.GetSpec()
+        local build = picked and api.GetBuild(MINE, picked) -- a way to play a spec, like its PvP one
+        local base = build and build.parent or picked
+        local best, most = nil, -1
+        for _, spec in ipairs(SPECS) do
+            local fit = (tree and spec[3] == tree.skillLineID and 2 or 0) + (spec[1] == base and 1 or 0)
+            if (not role or spec[2] == role) and fit > most then best, most = spec, fit end
+        end
+        local w = best and api.GetWeights(MINE, best[1] == base and picked or best[1])
+        if not w then return nil end
+        local worth = {
+            stamina = w.sta, strength = w.str, agility = w.agi, intellect = w.int, spirit = w.spi, armor = w.armorbonus or w.armor,
+            ["attack power"] = math.max(w.atkpwr or 0, w.rgdatkpwr or 0), ["critical strike"] = w.critPct,
+            ["spell damage"] = w.spldmg or not w.splheal and w.splpwr or 0, ["healing power"] = w.splheal,
+        }
+        local order, spots = {}, {}
+        for spot, bonus in ipairs(BONUSES) do
+            spots[bonus.key] = spot
+            worth[bonus.key] = (worth[bonus.key] or 0) * (TYPICAL[bonus.key] or 0)
+            if worth[bonus.key] > 0 then order[#order + 1] = bonus.key end
+        end
+        table.sort(order, function(a, b)
+            if worth[a] ~= worth[b] then return worth[a] > worth[b] end
+            return spots[a] < spots[b]
+        end)
+        if #order == 0 then return nil end
+        return order, best[4]
+    end
+
+    -- The order for a role, or for your talents if role is nil, with every bonus once. Second result: the spec, if it
+    -- came from Forever Leveling BiS.
+    local function startingOrder(role, tree)
+        local fine, leveling, name = pcall(levelingOrder, role, tree) -- a change in that addon shouldn't break this one
+        if not fine then leveling, name = nil, nil end
+        local order, listed = {}, {}
+        local function add(keys)
+            for _, key in ipairs(keys) do
+                if not listed[key] then order[#order + 1], listed[key] = key, true end
+            end
+        end
+        add(leveling or {})
+        add(role and ROLES[role][2] or tree and BY_TREE[tree.skillLineID] or BY_CLASS[MINE] or {})
+        for _, bonus in ipairs(BONUSES) do add({ bonus.key }) end
+        return order, name
+    end
+
+    -- The talent tree with the most points in the spec you're using, read the same way the game's talent window does.
+    -- nil if you haven't spent any or two are even.
+    local function mainTree()
+        local config = C_SpecializationInfo.GetCombatConfigIDForSpecGroup(C_SpecializationInfo.GetActiveSpecGroup())
+        local info = config and C_Traits.GetConfigInfo(config)
+        if not info or not info.treeIDs[1] then return nil end
+        local trees, ids = {}, {}
+        for _, tree in ipairs(C_Traits.GetGroupDisplayInfoByTreeID(info.treeIDs[1])) do
+            trees[tree.groupID] = tree
+            ids[#ids + 1] = tree.groupID
+        end
+        local most, main = 0, nil
+        for _, group in ipairs(C_Traits.GetGroupCurrencyInfo(config, ids)) do
+            local points = group.currencyInfos[1] and group.currencyInfos[1].spent or 0
+            if points > most then
+                most, main = points, trees[group.traitNodeGroupID]
+            elseif points == most then
+                main = nil
+            end
+        end
+        return main
+    end
+
+    -- The starting orders from before they went by talents, which were saved even if you never changed them.
+    local OLD_ORDERS = {
+        ["stamina,strength,agility,attack power,critical strike,armor,spell damage,healing power,intellect,spirit,fishing"] = true,
+        ["stamina,spell damage,intellect,critical strike,spirit,healing power,strength,agility,attack power,armor,fishing"] = true,
+    }
+
+    -- What's under Don't Eat, from when it was only saved with your own order. Before that, Fishing was last unless you
+    -- moved it, so there it counts too.
+    local function oldNever(order)
+        local skip, listed, under = {}, {}, false
+        for spot, key in ipairs(order or {}) do
+            if key == NEVER or key == "fishing" and spot == #order then under = true end
+            if under then skip[#skip + 1] = key end
+            listed[key] = true
+        end
+        if not listed.fishing then skip[#skip + 1] = "fishing" end
+        return skip
+    end
+
+    for i, key in ipairs(CLASS_ROLES[MINE] or {}) do
+        buffRoles[i] = { key, ROLES[key][1], function()
+            local order = startingOrder(key, mainTree())
+            return ("Starts with %s, then %s and %s."):format(BONUS[order[1] ].name, BONUS[order[2] ].name, BONUS[order[3] ].name)
+        end }
+    end
+
+    -- Works out the buff order, making sure it has every bonus once, whatever was saved.
+    -- buffRole is "auto" for your talents, a role, or "own" for buffOrder, the last one you made by dragging.
+    -- buffNever is what's under Don't Eat. It's the same whichever order you pick.
+    function checkBuffOrder()
+        if type(db.buffOrder) ~= "table" or OLD_ORDERS[table.concat(db.buffOrder, ",")] then db.buffOrder = nil end
+        if type(db.buffNever) ~= "table" then db.buffNever = oldNever(db.buffOrder) end
+        local role = ROLES[db.buffRole] and db.buffRole or nil
+        if not role and db.buffRole ~= "auto" or db.buffRole == "own" then db.buffRole = db.buffOrder and "own" or "auto" end
+
+        local want, skip, listed = {}, {}, {}
+        local function add(keys, list)
+            for _, key in ipairs(keys) do
+                if BONUS[key] and not listed[key] then
+                    list[#list + 1], listed[key] = key, true
+                end
+            end
+        end
+        local tree = mainTree()
+        add(db.buffNever, skip)
+        if db.buffRole == "own" then add(db.buffOrder, want) end
+        local order, spec = startingOrder(role, tree)
+        add(order, want)
+        db.buffNever = skip
+        want[#want + 1] = NEVER
+        for _, key in ipairs(skip) do want[#want + 1] = key end
+        buffOrder = want
+        if db.buffRole == "own" then db.buffOrder = { unpack(want) } end
+        if db.buffRole == "own" then
+            orderReason = ""
+        elseif spec then
+            orderReason = ("Picked for %s by Forever Leveling BiS."):format(spec)
+        elseif role then
+            orderReason = ""
+        else
+            orderReason = tree and ("Picked for %s, your main talent tree."):format(tree.displayName)
+                or "The usual order for your class (no main talent tree yet)."
+        end
+    end
+end
+
+-- Reads "become well fed and gain 25 strength and 10 stamina for 15 min". Second result: the same, to show.
+local function readBonus(text)
+    local gives, shown = {}, {}
+    for number, words in (text:match("well fed and gain (.-) for %d+ min") or ""):gmatch("(%d+%%?)([^%d]+)") do
+        for _, bonus in ipairs(BONUSES) do
+            if words:find(bonus.key, 1, true) then
+                gives[bonus.key] = tonumber((number:gsub("%%", "")))
+                shown[#shown + 1] = ("+%s %s"):format(number, bonus.name)
+            end
+        end
+    end
+    return gives, table.concat(shown, ", ")
+end
+
+-- What an item does, from its tooltip lines. nil when it isn't something these buttons use.
+local function readItem(lines, classID, subclassID, maxHealth, maxMana)
+    local use, conjured, usable, buff, fed, only = nil, false, true, false, false, nil
+    local name = (lines[1] and lines[1].leftText or ""):lower()
+    local bonus, bonusText = {}, ""
+    for i = 2, #lines do
+        local line = lines[i]
+        local text = (line.leftText or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("\194\160", " ")
+        text = text:lower():gsub("(%d),(%d)", "%1%2"):gsub(" %%", "%%")
+        local color = line.leftColor
+        -- A red line is something you don't meet: level, First Aid skill, or the wrong place.
+        if color and color.r > 0.9 and color.g < 0.2 and color.b < 0.2 and text ~= "" then usable = false end
+        if text:find("conjured item", 1, true) then conjured = true end
+        only = only or text:match("usable only inside ([^%.]+)") or text:match("may only be used in ([^%.]+)")
+        if text:find("well fed", 1, true) then
+            fed = true
+            bonus, bonusText = readBonus(text)
+        end
+        if fed or text:find("also increase", 1, true) or text:find("also restore", 1, true) then buff = true end
+        if not use then use = text:match("^%s*use: (.+)") end
+    end
+    if not use then return nil end
+
+    local item = { conjured = conjured, usable = usable, buff = buff, fed = fed, bonus = bonus, bonusText = bonusText, only = only }
+    -- The game files a few potions and bandages under "Other", so their names count too.
+    if classID == 0 and (subclassID == 7 or name:find("bandage$")) then
+        item.bandage = true
+        item.health, item.mana = amount(use, "damage", maxHealth), 0
+        return item.health > 0 and item or nil
+    end
+    if use:find("sleep", 1, true) or not use:find("restores", 1, true) then return nil end
+    item.health = math.max(amount(use, "health", maxHealth), amount(use, "life", maxHealth))
+    item.mana = amount(use, "mana", maxMana)
+    if item.health <= 0 and item.mana <= 0 then return nil end
+
+    if use:find("remain seated", 1, true) then
+        item.meal = true
+    elseif classID == 0 and (subclassID == 1 or name:find("potion$")) then
+        item.potion = true
+    elseif conjured and item.health > 0 then
+        item.stone = true
+    elseif conjured then
+        item.gem = true
+    else
+        return nil
+    end
+    return item
+end
+
+local known = {}     -- what each item does, so descriptions are only read once
+local waiting = {}   -- items the game hasn't loaded yet
+local textReady = {} -- by spell: false while the game loads an item's "Use:" text, which can come after its name
+
+-- Battleground supplies say where they work, like "Usable only inside Warsong Gulch".
+local function allowedHere(item)
+    if not item.only then return true end
+    local place, kind = GetInstanceInfo()
+    if item.only == "pvp battlegrounds" then return kind == "pvp" end
+    return place:lower():find(item.only, 1, true) ~= nil
+end
+
+local function maxHealthAndMana()
+    return plainNumber(UnitHealthMax("player")) or 0, plainNumber(UnitPowerMax("player", 0)) or 0
+end
+
+-- What an item does: false if it's nothing for these buttons, nil if the game hasn't loaded it yet.
+local function describe(id, getTooltip, ...)
+    if known[id] ~= nil then return known[id] end
+    local _, _, _, _, _, classID, subclassID = C_Item.GetItemInfoInstant(id)
+    if classID ~= 0 and classID ~= 7 and classID ~= 15 then
+        known[id] = false
+        return false
+    end
+    local name = C_Item.GetItemNameByID(id)
+    local spell = name and select(2, C_Item.GetItemSpell(id))
+    if spell and not textReady[spell] and not C_Spell.IsSpellDataCached(spell) then
+        if textReady[spell] == nil then
+            textReady[spell] = false
+            C_Spell.RequestLoadSpellData(spell)
+        end
+        return nil
+    end
+    local tooltip = name and getTooltip(...)
+    if tooltip and tooltip.lines then
+        known[id] = readItem(tooltip.lines, classID, subclassID, maxHealthAndMana()) or false
+        if known[id] then known[id].id, known[id].name = id, name end
+    elseif not waiting[id] then
+        waiting[id] = true
+        C_Item.RequestLoadItemDataByID(id)
+    end
+    return known[id]
+end
+
+-- Everything in the bags these buttons could use.
+local function readBags()
+    local found, byID = {}, {}
+    for bag = 0, NUM_TOTAL_EQUIPPED_BAG_SLOTS or 4 do
+        for slot = 1, C_Container.GetContainerNumSlots(bag) do
+            local info = C_Container.GetContainerItemInfo(bag, slot)
+            local id = info and info.itemID
+            if id and byID[id] then
+                byID[id].count = byID[id].count + (info.stackCount or 1)
+            elseif id then
+                local item = describe(id, C_TooltipInfo.GetBagItem, bag, slot)
+                if item == nil then found.loading = true end
+                if item and item.usable and allowedHere(item) then
+                    item.count, item.icon = info.stackCount or 1, info.iconFileID
+                    byID[id] = item
+                    found[#found + 1] = item
+                end
+            end
+        end
+    end
+    return found, maxHealthAndMana()
+end
+
+-- Seconds until an item can be used again.
+local function cooldownLeft(item)
+    local start, duration = C_Item.GetItemCooldown(item.id)
+    start, duration = plainNumber(start) or 0, plainNumber(duration) or 0
+    if start <= 0 or duration <= 0 then return 0 end
+    return math.max(0, start + duration - GetTime())
+end
+
+-- Choosing -------------------------------------------------------------------------------------
+
+local fed = true -- whether you're Well Fed, for the setting that needs to know
+
+local queue
+
+-- In its last 30 seconds the buff counts as gone, so there's time to eat again.
+local isWellFed
+do
+    local waitingFor -- when the buff you have runs out
+    function isWellFed()
+        if C_Secrets and C_Secrets.ShouldAurasBeSecret() then return true end -- can't tell, so buff food is saved
+        local buff = C_UnitAuras.GetAuraDataBySpellName("player", "Well Fed", "HELPFUL")
+        if not buff then return false end
+        local ends = plainNumber(buff.expirationTime) or 0
+        if ends == 0 then return true end -- no time limit
+        local left = ends - GetTime() - 30
+        if left <= 0 then return false end
+        if ends ~= waitingFor then
+            waitingFor = ends
+            C_Timer.After(left + 0.1, function()
+                if waitingFor ~= ends then return end -- you ate again since
+                waitingFor = nil
+                if db.buffFood == "unfed" and not InCombatLockdown() and isWellFed() ~= fed then queue() end
+            end)
+        end
+        return true
+    end
+end
+
+-- Buff food the buttons leave alone for now.
+local function saved(item)
+    if not (item.meal and item.buff) or db.buffFood == "always" then return false end
+    if db.buffFood ~= "unfed" or not item.fed or fed then return true end
+    if not next(item.bonus) then return false end
+    for _, key in ipairs(buffOrder) do -- skipped only if you don't want any of its buffs
+        if key == NEVER then return true end
+        if item.bonus[key] then return false end
+    end
+end
+
+-- Whether this meal goes before that one because of its buff: Well Fed food first, then by your buff order,
+-- with more of the same bonus first. nil when they're even, so what they restore decides it.
+local function buffWins(item, pick)
+    if not item.meal or db.buffFood ~= "unfed" then return nil end
+    if item.buff ~= pick.buff then return item.buff end
+    for _, key in ipairs(buffOrder) do
+        if key == NEVER then break end
+        local mine, theirs = item.bonus[key] or 0, pick.bonus[key] or 0
+        if mine ~= theirs then return mine > theirs end
+    end
+    return nil
+end
+
+-- Battleground supplies can only be used there, so food and water go first, even before conjured. For potions and
+-- bandages the strongest matters more, so there they only win a tie. Outside, they never get this far.
+local function onlyHere(item) return item.only ~= nil end
+
+-- full: your max health or mana, for potions. One that restores more than that is only used if nothing
+-- smaller is there. How much you're missing can't count, because macros are locked once a fight starts.
+local function best(items, field, kind, full)
+    local pick
+    for _, item in ipairs(items) do
+        if item[kind] and item[field] > 0 and not saved(item) then
+            local wins
+            if not pick then
+                wins = true
+            elseif buffWins(item, pick) ~= nil then
+                wins = buffWins(item, pick)
+            elseif item.meal and onlyHere(item) ~= onlyHere(pick) then
+                wins = onlyHere(item)
+            elseif item.meal and item.conjured ~= pick.conjured then
+                wins = item.conjured -- free, and gone when you log out
+            elseif item[field] ~= pick[field] then
+                local stronger = item[field] > pick[field]
+                local tooMuch = full and full > 0 and math.max(item[field], pick[field]) > full
+                wins = stronger ~= (tooMuch or false)
+            elseif onlyHere(item) ~= onlyHere(pick) then
+                wins = onlyHere(item)
+            elseif item.count ~= pick.count then
+                wins = item.count < pick.count
+            else
+                wins = item.id < pick.id
+            end
+            if wins then pick = item end
+        end
+    end
+    return pick
+end
+
+-- Everything of a kind in the order the button uses it, moving on as each one runs out.
+local function inPriority(items, field, kind, full)
+    local left, order = { unpack(items) }, {}
+    for _ = 1, #items do
+        local pick = best(left, field, kind, full)
+        if not pick then break end
+        order[#order + 1] = pick
+        for i, item in ipairs(left) do
+            if item == pick then table.remove(left, i) break end
+        end
+    end
+    return order
+end
+
+local checkAgain = false
+
+-- The items for a fight in pressing order. One that's still on cooldown goes last until it's ready.
+local function inOrder(first, second)
+    if first and second then
+        local wait = cooldownLeft(first)
+        if wait > 0 and not checkAgain then
+            checkAgain = true
+            C_Timer.After(wait + 0.5, function()
+                checkAgain = false
+                queue()
+            end)
+        end
+        if wait > 0 and cooldownLeft(second) == 0 then first, second = second, first end
+    end
+    local list = {}
+    if first then list[#list + 1] = first end
+    if second then list[#list + 1] = second end
+    return list
+end
+
+local function fightLine(list)
+    if #list == 0 then return nil end
+    if #list == 1 then return "/use [combat] item:" .. list[1].id end
+    return ("/castsequence [combat] reset=combat item:%d, item:%d"):format(list[1].id, list[2].id)
+end
+
+local function restLine(item)
+    return item and "/use [nocombat] item:" .. item.id or nil
+end
+
+local function body(...)
+    local lines = { "#showtooltip" }
+    for i = 1, select("#", ...) do
+        local line = select(i, ...)
+        if line then lines[#lines + 1] = line end
+    end
+    return table.concat(lines, "\n")
+end
+
+-- What one button does. lines is what the window says about it: when, what kind of item, and the item or why not.
+local function makePart(fight, meal, have)
+    local part = { lines = {} }
+    local function add(when, kind, item, none)
+        part.lines[#part.lines + 1] = { when = when, kind = kind, item = item, none = none }
+    end
+    add("Out of combat:", meal.kind, meal.item, meal.none)
+    part.lines[1].order = meal.order
+
+    -- Healing and mana work the same way: something conjured, a potion, or one after the other.
+    local list, missing = {}, {}
+    if fight ~= "none" then
+        local healing = fight == "healing"
+        local with = healing and db.healWith or IS_MAGE and db.manaWith or "potion"
+        local conjured = { kind = healing and "Healthstone" or "Mana gem", item = healing and have.stone or not healing and have.gem or nil,
+            order = healing and have.stones or have.gems, none = have.none(healing and "health" or "mana", healing and "stone" or "gem") }
+        local potion = { kind = healing and "Healing potion" or "Mana potion", item = healing and have.potion or not healing and have.manaPotion or nil,
+            order = healing and have.potions or have.manaPotions, none = have.none(healing and "health" or "mana", "potion") }
+        local wanted = {}
+        if with ~= "potion" then wanted[1] = conjured end
+        if with ~= "stone" and with ~= "gem" then wanted[#wanted + 1] = potion end
+        local found = {}
+        for _, want in ipairs(wanted) do
+            local into = want.item and found or missing
+            into[#into + 1] = want
+        end
+        list = inOrder(found[1] and found[1].item, found[2] and found[2].item)
+        for i, item in ipairs(list) do
+            local from = item == conjured.item and conjured or potion
+            add(i == 1 and "In combat:" or "Next press:", from.kind, item)
+            part.lines[#part.lines].order = from.order
+        end
+    end
+    for i, want in ipairs(missing) do add(#list == 0 and i == 1 and "In combat:" or "", want.kind, nil, want.none) end
+    if #list + #missing == 0 then add("In combat:", nil, nil, "nothing") end
+
+    part.icon = meal.item or list[1]
+    part.body = body(fightLine(list), restLine(meal.item))
+    return part
+end
+
+-- Each kind of supply, by what it restores and what it is.
+local KINDS = {
+    Food = { "health", "meal" }, Water = { "mana", "meal" }, Bandages = { "health", "bandage" },
+    ["Healing potions"] = { "health", "potion" }, ["Mana potions"] = { "mana", "potion" },
+}
+
+local LOW = { Food = "lowFood", Water = "lowWater", Bandages = "lowBandage", ["Healing potions"] = "lowHealing", ["Mana potions"] = "lowMana" }
+
+-- Buff food only counts if it's eaten like any other, so your amounts don't jump around with the Well Fed buff.
+local function isKind(item, kind)
+    local field, flag = KINDS[kind][1], KINDS[kind][2]
+    return item[flag] and item[field] > 0 and not (item.meal and item.buff and db.buffFood ~= "always")
+end
+
+-- What's running low, out of the kinds these buttons use, counting everything of that kind and not just the best.
+-- Kinds you've never carried don't count as low. Second result: how many you have of each kind the buttons use.
+local function findLow(items, usesMana)
+    local low, counts = {}, {}
+    local function look(kind, used)
+        local setting, count, icon = LOW[kind], 0, nil
+        for _, item in ipairs(items) do
+            if isKind(item, kind) then
+                count, icon = count + item.count, icon or item.icon
+            end
+        end
+        if count > 0 then db.carried[kind] = icon end
+        if used then counts[kind] = count end
+        if used and db[setting .. "On"] and count < db[setting] and db.carried[kind] then
+            low[#low + 1] = { kind = kind, count = count, icon = icon or db.carried[kind] }
+        end
+    end
+    -- Health, mana, then bandages, like the settings window.
+    look("Food", true)
+    look("Healing potions", db.eatFight == "healing" and db.healWith ~= "stone")
+    look("Water", usesMana)
+    look("Mana potions", usesMana and db.drinkFight == "mana" and not (IS_MAGE and db.manaWith == "gem"))
+    look("Bandages", true)
+    return low, counts
+end
+
+local function makePlan()
+    local bag, maxHealth, maxMana = readBags()
+    local items = {} -- without the ones you've turned off
+    for _, item in ipairs(bag) do
+        if not db.skipped[item.id] then items[#items + 1] = item end
+    end
+    local function none(field, kind) -- why there's nothing of a kind
+        for _, item in ipairs(bag) do
+            if db.skipped[item.id] and item[kind] and item[field] > 0 then return "only ones you've turned off" end
+        end
+        return "none in your bags"
+    end
+    local usesMana = maxMana > 0
+    fed = db.buffFood ~= "unfed" or isWellFed()
+    local have = {
+        stone = best(items, "health", "stone"),
+        potion = best(items, "health", "potion", maxHealth),
+        gem = usesMana and IS_MAGE and best(items, "mana", "gem") or nil,
+        manaPotion = usesMana and best(items, "mana", "potion", maxMana) or nil,
+        stones = inPriority(items, "health", "stone"),
+        potions = inPriority(items, "health", "potion", maxHealth),
+        gems = inPriority(items, "mana", "gem"),
+        manaPotions = inPriority(items, "mana", "potion", maxMana),
+        none = none,
+    }
+    local water = { kind = "Water", order = inPriority(items, "mana", "meal"), item = usesMana and best(items, "mana", "meal") or nil, none = none("mana", "meal") }
+    local food = { kind = "Food", order = inPriority(items, "health", "meal"), item = best(items, "health", "meal"), none = none("health", "meal") }
+    for _, item in ipairs(items) do
+        if saved(item) then food.none = "only buff food, so it's skipped" end
+    end
+
+    local wrap = best(items, "health", "bandage")
+    local target = db.bandageOn == "friend" and "[nochanneling,@mouseover,help,nodead]" or ""
+    local low, counts = findLow(items, usesMana)
+    return {
+        bag = bag,
+        low = low,
+        counts = counts,
+        health = makePart(db.eatFight, food, have),
+        mana = makePart(db.drinkFight, water, have),
+        bandage = {
+            icon = wrap,
+            lines = { { when = "Any time:", kind = "Bandage", item = wrap, order = inPriority(items, "health", "bandage"), none = "none you can use" } },
+            body = body(wrap and "/use " .. target .. "[nochanneling,@player] item:" .. wrap.id),
+        },
+    }
+end
+
+-- Writing the macros ---------------------------------------------------------------------------
+
+local warned
+
+-- Returns whether the macro changed.
+local function writeMacro(name, text)
+    local index = GetMacroIndexByName(name)
+    local old = index == 0 and GetMacroIndexByName((name:gsub("^Canteen", "Pantry"))) or 0 -- the addon's first name
+    if old > 0 then -- renamed, so it keeps its place on your bars
+        EditMacro(old, name, ICON, text)
+        return true
+    elseif index == 0 then
+        if GetNumMacros() >= MAX_GENERAL_MACROS then
+            if not warned then say("your General macros are full. Delete one, then type /reload.") end
+            warned = true
+        else
+            CreateMacro(name, ICON, text)
+            return true
+        end
+    elseif select(3, GetMacroInfo(index)) ~= text then
+        EditMacro(index, name, ICON, text)
+        return true
+    end
+    return false
+end
+
+local queued = false
+
+-- Skipped in combat, because the end of every fight asks for an update.
+local function update()
+    queued = false
+    if not db or InCombatLockdown() then return end
+    if MacroFrame and MacroFrame:IsShown() then -- it would overwrite the change when it closes
+        queued = true
+        C_Timer.After(2, update)
+        return
+    end
+    plan = makePlan()
+    local changed = {}
+    for key, name in pairs(MACROS) do changed[key] = writeMacro(name, plan[key].body) end
+    shine()
+    refreshWindow()
+    if clicked then
+        for key in pairs(MACROS) do
+            if changed[key] or key == clicked then showUpdated(key, changed[key]) end
+        end
+        clicked = nil
+    end
+    if db.isNew then -- opens by itself once, so the first step is easy to find
+        db.isNew = nil
+        if not window or not window:IsShown() then toggleWindow() end
+    end
+    remindIfNew()
+end
+
+function queue(delay)
+    if queued or InCombatLockdown() then return end
+    queued = true
+    C_Timer.After(delay or 0.3, update)
+end
+
+-- Low supplies reminder ------------------------------------------------------------------------
+
+local SHOW_FOR, FADE_FOR = 10, 1 -- seconds
+
+local banner
+local lastShown = -math.huge
+local dismissed = false -- clicked away, so no progress until your next visit to town
+
+local function stopFade()
+    banner.fade:Stop()
+    banner:SetAlpha(1)
+end
+
+local function hideSoon()
+    if banner.test then return end -- stays until you're done placing it
+    lastShown = GetTime()
+    local shownAt = lastShown
+    C_Timer.After(SHOW_FOR, function()
+        if lastShown == shownAt and banner:IsShown() and not banner.moving and not banner.test then banner.fade:Play() end
+    end)
+end
+
+local FIRST_AID = 129 -- the game's number for the profession
+
+local function knowsFirstAid()
+    for _, index in pairs({ GetProfessions() }) do
+        if select(7, GetProfessionInfo(index)) == FIRST_AID then return true end
+    end
+    return false
+end
+
+local function bannerTip(frame, title, getLines)
+    frame:SetScript("OnEnter", function(self)
+        if db.fewerTips then return end
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:SetText(title)
+        for _, line in ipairs(getLines and getLines() or {}) do GameTooltip:AddLine(line, 1, 1, 1) end
+        GameTooltip:Show()
+    end)
+    frame:SetScript("OnLeave", function() GameTooltip:Hide() end)
+end
+
+-- Lights up the bandages when you point at them. Clicks go through to the banner, so dragging still works there.
+local function buildBandages()
+    local spot = CreateFrame("Frame", nil, banner)
+    local light = spot:CreateTexture(nil, "HIGHLIGHT")
+    light:SetTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight")
+    light:SetBlendMode("ADD")
+    light:SetAllPoints()
+    bannerTip(spot, "Click to open First Aid")
+    spot:SetMouseMotionEnabled(true)
+    spot:SetMouseClickEnabled(false)
+    return spot
+end
+
+local function buildBanner()
+    banner = CreateFrame("Button", "CanteenReminder", UIParent, "TooltipBackdropTemplate")
+    local spot = db.bannerSpot
+    if spot then
+        banner:SetPoint(spot[1], UIParent, spot[2], spot[3], spot[4])
+    else
+        banner:SetPoint("TOP", 0, -80)
+    end
+    banner:SetFrameStrata("HIGH")
+    banner.title = banner:CreateFontString(nil, "ARTWORK", "GameFontNormalLarge")
+    banner.title:SetPoint("TOP", 0, -12)
+    banner.rows = {}
+    bannerTip(banner, "Low on supplies", function()
+        return { "Click to dismiss", "Right-click for settings", "Drag to move" }
+    end)
+    banner.bandages = buildBandages()
+    banner:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    banner:SetScript("OnClick", function(_, mouseButton)
+        if mouseButton == "RightButton" then
+            local open = CanteenFrame and CanteenFrame:IsShown()
+            openRestocking()
+            if open then return end -- so a test banner stays up
+        elseif banner.bandages:IsShown() and banner.bandages:IsMouseOver() and not InCombatLockdown() then
+            C_TradeSkillUI.OpenTradeSkill(FIRST_AID)
+            stopFade()
+            return hideSoon() -- stays up, so you can watch the count
+        end
+        if not banner.test then dismissed = true end
+        banner:Hide()
+    end)
+    banner.fade = banner:CreateAnimationGroup()
+    banner.fade:SetToFinalAlpha(true)
+    local fade = banner.fade:CreateAnimation("Alpha")
+    fade:SetFromAlpha(1)
+    fade:SetToAlpha(0)
+    fade:SetDuration(FADE_FOR)
+    banner.fade:SetScript("OnFinished", function() banner:Hide() end)
+
+    banner:SetMovable(true)
+    banner:SetClampedToScreen(true)
+    banner:RegisterForDrag("LeftButton")
+    banner:SetScript("OnDragStart", function()
+        banner.moving = true
+        stopFade()
+        banner:StartMoving()
+    end)
+    banner:SetScript("OnDragStop", function()
+        if not banner.moving then return end
+        banner.moving = false
+        banner:StopMovingOrSizing()
+        banner:SetUserPlaced(false) -- Canteen remembers the spot itself
+        local point, _, onScreen, x, y = banner:GetPoint()
+        db.bannerSpot = { point, onScreen, x, y }
+        hideSoon()
+    end)
+end
+
+local ROW, ICON = 22, 18
+
+local function buildRow(i)
+    local row = CreateFrame("Frame", nil, banner)
+    row:SetPoint("TOP", banner.title, "BOTTOM", 0, -8 - (i - 1) * ROW)
+    row.icon = row:CreateTexture(nil, "ARTWORK")
+    row.icon:SetSize(ICON, ICON)
+    row.icon:SetPoint("LEFT")
+    row.name = row:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
+    row.name:SetPoint("LEFT", row.icon, "RIGHT", 8, 0)
+    row.count = row:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
+    row.count:SetPoint("RIGHT")
+    return row
+end
+
+-- A row for each kind, with the counts lined up on the right.
+local function fillBanner(list)
+    local name, count = 0, 0 -- the widest of each
+    banner.bandages:Hide()
+    for i, low in ipairs(list) do
+        local row = banner.rows[i] or buildRow(i)
+        banner.rows[i] = row
+        row.icon:SetTexture(low.icon)
+        row.name:SetText(low.kind)
+        row.count:SetText(low.count .. "/" .. (low.goal or db[LOW[low.kind] ]))
+        name, count = math.max(name, row.name:GetStringWidth()), math.max(count, row.count:GetStringWidth())
+        if low.kind == "Bandages" and knowsFirstAid() then
+            banner.bandages:SetPoint("TOPLEFT", row, "TOPLEFT", -8, 0)
+            banner.bandages:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", 8, 0)
+            banner.bandages:Show()
+        end
+    end
+    local width = ICON + 8 + name + 24 + count
+    for i, row in ipairs(banner.rows) do
+        row:SetSize(width, ROW)
+        row:SetShown(i <= #list)
+    end
+    banner:SetSize(math.max(width, banner.title:GetStringWidth()) + 32, #list * ROW + 48)
+end
+
+local function showBanner(list, test)
+    if not banner then buildBanner() end
+    stopFade()
+    banner.test = test
+    banner.title:SetText("Low on supplies")
+    fillBanner(list)
+    banner:Show()
+    hideSoon()
+end
+
+-- Shows what's low, unless the banner was up in the last "wait" seconds. Returns whether it showed.
+local function remind(wait)
+    if InCombatLockdown() or GetTime() - lastShown < wait then return false end
+    if not plan.low or #plan.low == 0 then return false end
+    showBanner(plan.low)
+    return true
+end
+
+local SAMPLE = {
+    { kind = "Food", count = 3, goal = 20, icon = "Interface\\Icons\\INV_Misc_Food_15" },
+    { kind = "Water", count = 2, goal = 20, icon = "Interface\\Icons\\INV_Drink_07" },
+}
+
+-- What the banner lists: in town, everything you could top up. Out in the world, only what it told you about.
+local function toShow()
+    if IsResting() or not db.lowBanner then return plan.low end
+    local list = {}
+    for _, low in ipairs(plan.low) do
+        if db.told[low.kind] then list[#list + 1] = low end
+    end
+    return list
+end
+
+-- Out in the world: once for each kind, when you're under half of what you like to carry. Then it's quiet about that kind
+-- until you've restocked all the way. db.told remembers that, so logging in doesn't bring it up again.
+-- Getting more isn't news, but in town, or with the banner up, it shows how far along you are.
+-- A banner that's already up keeps its counts right, and goes away once you're not low.
+local before = {} -- how many you had last time
+function remindIfNew()
+    if plan.bag.loading then return end -- not everything is counted yet
+    if type(db.told) ~= "table" or not db.lowBanner then db.told = {} end
+    local told, short, new, restocking = db.told, {}, false, false
+    for _, low in ipairs(plan.low) do
+        short[low.kind] = true
+        local more = low.count > (before[low.kind] or low.count)
+        restocking = restocking or more
+        if db.lowBanner and not told[low.kind] and low.count < db[LOW[low.kind] ] / 2 then
+            told[low.kind] = true
+            new = new or not more
+        end
+    end
+    for kind in pairs(told) do
+        if not short[kind] then told[kind] = nil end -- restocked, so it can tell you again
+    end
+    before = plan.counts
+    if #plan.low == 0 then dismissed = false end
+    local up = banner and banner:IsShown()
+    local testing = up and banner.test
+    restocking = restocking and (IsResting() or up) and db.lowBanner and not dismissed and not testing
+    local list = testing and plan.low or toShow()
+    if #list > 0 and (new or restocking) then
+        showBanner(list)
+    elseif up then
+        if #list == 0 and testing then list = SAMPLE end
+        if #list > 0 then fillBanner(list) else banner:Hide() end
+    end
+end
+local function hideTest()
+    if banner and banner.test then banner:Hide() end
+end
+
+-- Looks just like the real one: what you're low on now, or a sample if that's nothing.
+local function toggleTest()
+    if banner and banner.test and banner:IsShown() then return hideTest() end
+    showBanner(plan.low and #plan.low > 0 and plan.low or SAMPLE, true)
+end
+
+-- What a line says, for the window and the action bar.
+local function lineText(line, hideCount)
+    return (line.kind and "|cffffd100" .. line.kind .. ":|r  " or "") .. (line.item
+        and (hideCount and line.item.name or ("%s (%d)"):format(line.item.name, line.item.count))
+        or "|cff808080" .. line.none .. "|r")
+end
+
+-- What decides an item's place: the buff if it goes by your buff order, or how much it restores.
+local function reasonFor(item, field)
+    return db.buffFood == "unfed" and item.bonusText ~= "" and item.bonusText or ("%s %s"):format(BreakUpLargeNumbers(math.floor(item[field])), field)
+end
+
+-- Everything of one kind you're carrying, in the order it gets used.
+-- Counts are from before the fight, so they're left out during one.
+local function addOrder(tooltip, line)
+    local kind = line.kind:lower()
+    local field = (kind == "water" or kind:find("mana", 1, true)) and "mana" or "health"
+    for i, item in ipairs(line.order) do
+        local shade = i == 1 and 1 or 0.7
+        local count = InCombatLockdown() and "" or (" (%d)"):format(item.count)
+        tooltip:AddDoubleLine(("%d.  |T%s:16|t %s%s"):format(i, item.icon, item.name, count), reasonFor(item, field), shade, shade, shade, shade, shade, shade)
+    end
+end
+
+-- The order for everything a button uses.
+local function addWholeOrder(tooltip, part)
+    for _, line in ipairs(part.lines) do
+        local when = line.when ~= "" and line.when .. "  " or ""
+        if line.item and line.order then
+            tooltip:AddLine(when .. line.kind, 1, 0.82, 0)
+            addOrder(tooltip, line)
+        else
+            tooltip:AddLine(when .. lineText(line, InCombatLockdown()), 1, 0.82, 0)
+        end
+    end
+end
+
+-- Action bar tooltips --------------------------------------------------------------------------
+
+local function hidden(value) return issecretvalue and issecretvalue(value) end
+
+hooksecurefunc(GameTooltip, "SetAction", function(tooltip, slot)
+    if not plan.mana or not slot then return end
+    local kind = GetActionInfo(slot)
+    if hidden(kind) or kind ~= "macro" then return end
+    local name = GetActionText(slot)
+    if hidden(name) then return end
+    for key, macro in pairs(MACROS) do
+        if name == macro then
+            tooltip:AddLine(" ")
+            addWholeOrder(tooltip, plan[key])
+            tooltip:Show()
+        end
+    end
+end)
+
+-- Window ---------------------------------------------------------------------------------------
+
+-- What's in the window: tabs of sections, with one setting on each row. A setting has choices, a check or a number.
+-- Choices are { text, what it sets, tooltip }. One with "needs" is grayed out until that's true.
+-- The numbers are in columns: health, mana and bandages.
+local orderPanel, toggleOrder
+
+local TABS = { "Buttons", "Restocking", "Don't Use" }
+
+local HEAL_CHOICES = {
+    { "Healthstone, then potion", { eatFight = "healing", healWith = "stone-potion" }, "The first press uses your healthstone and the next uses a healing potion, "
+        .. "or whichever you have. Picks the strongest potion that doesn't restore more than your max health." },
+    { "Healthstone only", { eatFight = "healing", healWith = "stone" }, "Never uses your healing potions." },
+    { "Nothing", { eatFight = "none" }, "This button only eats. Pressing it in combat does nothing." },
+}
+
+local MANA_CHOICES = IS_MAGE and {
+    { "Mana gem, then potion", { drinkFight = "mana", manaWith = "gem-potion" }, "The first press uses a mana gem and the next uses a mana potion, "
+        .. "or whichever you have. Picks the strongest potion that doesn't restore more than your max mana." },
+    { "Mana gem only", { drinkFight = "mana", manaWith = "gem" }, "Never uses your mana potions." },
+} or {
+    { "Mana potion", { drinkFight = "mana" }, "Picks the strongest mana potion that doesn't restore more than your max mana." },
+}
+MANA_CHOICES[#MANA_CHOICES + 1] = { "Nothing", { drinkFight = "none" }, "This button only drinks. Pressing it in combat does nothing." }
+
+local function bannerOn() return db.lowBanner end
+
+local AMOUNT_TIP = "Counts everything of that kind in your bags, not just the best. Uncheck it if you don't need reminders about these."
+
+-- For the (i) icons: the order things get used in.
+local MOVES_ON = "\n\nWhen one runs out, the button moves on to the next. In combat, that waits until combat ends."
+
+local function potionOrder(kind, what)
+    return ("\n\n%s: the strongest goes first, but any that restore more than your full %s go last."):format(kind, what)
+end
+
+-- Only mentioned while you're in a battleground.
+local function mealOrder(kind)
+    local there = select(2, GetInstanceInfo()) == "pvp"
+    return there and "battleground " .. kind .. " goes first, then conjured" or "conjured goes first"
+end
+
+local function healthOrder()
+    return "Food: " .. (db.buffFood == "unfed" and "until you're Well Fed, food that gives you that buff goes first, by your buff order. After that, " or "") .. mealOrder("food") .. ", then whatever restores the most health."
+        .. (db.eatFight == "healing" and db.healWith ~= "stone" and potionOrder("Healing potions", "health") or "") .. MOVES_ON
+end
+
+local function manaOrder()
+    return "Water: " .. mealOrder("water") .. ", then whatever restores the most mana."
+        .. (db.drinkFight == "mana" and not (IS_MAGE and db.manaWith == "gem") and potionOrder("Mana potions", "mana") or "") .. MOVES_ON
+end
+
+local SECTIONS = {
+    {
+        tab = 1, title = "Health", macro = "health", order = healthOrder,
+        {
+            text = "Eat buff food:", tip = "Buff food is food that also makes you Well Fed or gives you another bonus.",
+            choices = {
+                { "Never", { buffFood = "never" }, "Only eats plain food, so your buff food is saved for when you want it." },
+                { "When I'm not Well Fed", { buffFood = "unfed" }, "Eats food that makes you Well Fed first, then goes back to plain food once you have the buff. "
+                    .. "In the buff's last 30 seconds, buff food is next again. The button on your bar shines when it is. Food with other bonuses is still saved." },
+                { "Like any other food", { buffFood = "always" }, "Conjured food still goes first, then whatever restores the most health." },
+            },
+            button = { "Buff order", function() toggleOrder() end, "Opens the list of buffs, so you can pick a role or drag them into the order you want. Canteen goes down the list "
+                .. "until it finds one you have food for. If two give the same buff, the bigger one goes first. Food is skipped if you don't want any of its buffs.", when = function() return db.buffFood == "unfed" end },
+        },
+        {
+            text = "Use in combat:", choices = HEAL_CHOICES,
+            tip = "Each press uses one item. The healthstone goes first because it's free and has its own cooldown, so your potion stays ready. "
+                .. "If it's still on cooldown when combat starts, the potion goes first.",
+        },
+    },
+    {
+        tab = 1, title = "Mana", macro = "mana", order = manaOrder,
+        {
+            text = "Use in combat:", choices = MANA_CHOICES,
+            tip = IS_MAGE and "Each press uses one item. The mana gem goes first because it's free and has its own cooldown, so your potion stays ready. "
+                .. "If it's still on cooldown when combat starts, the potion goes first." or "Mana and healing potions share a cooldown.",
+        },
+    },
+    {
+        tab = 1, title = "Bandage", macro = "bandage",
+        order = "Bandages: the strongest goes first. Pressing again while it's healing doesn't restart it." .. MOVES_ON,
+        {
+            text = "Use on:", tip = "Moving or taking damage stops a bandage. After one, that person can't be bandaged again for a minute.",
+            choices = {
+                { "Me", { bandageOn = "me" }, "Always bandages you, whoever you're targeting." },
+                { "Friend under mouse", { bandageOn = "friend" }, "Bandages the friend your mouse is over. If it isn't over one, it bandages you." },
+            },
+        },
+    },
+    {
+        tab = 2, title = "Low supplies banner",
+        tip = "Shows a banner on your screen when you're running low on food, water, potions or bandages, so you know to restock.\n\n"
+            .. "It only counts what your buttons use, and things you've carried before. Click the bandages on it to open First Aid.",
+        {
+            text = "Show when I'm low", check = "lowBanner",
+            tip = "In town, it lists what you could restock. Anywhere else, it shows once when you're under half of what you like to carry, "
+                .. "then leaves you alone until you've fully restocked. It never shows in combat.",
+            button = { "Test banner", toggleTest, "Shows the banner as it will look, so you can drag it where you want it. This one stays until you click it, "
+                .. "press this again or close this window." },
+        },
+    },
+    {
+        tab = 2, title = "How many I like to carry", columns = { { "Health", "health" }, { "Mana", "mana" }, { "Bandage", "bandage" } },
+        tip = "In town, the banner helps you get back up to these. Anywhere else, it waits until you're under half.",
+        { text = "Food", number = "lowFood", column = 1, needs = bannerOn, tip = AMOUNT_TIP },
+        { text = "Healing potions", number = "lowHealing", column = 1, needs = bannerOn, tip = AMOUNT_TIP },
+        { text = "Water", number = "lowWater", column = 2, needs = bannerOn, tip = AMOUNT_TIP },
+        { text = "Mana potions", number = "lowMana", column = 2, needs = bannerOn, tip = AMOUNT_TIP },
+        { text = "Bandages", number = "lowBandage", column = 3, needs = bannerOn, tip = AMOUNT_TIP },
+    },
+    {
+        tab = 3, title = "Don't Use",
+        tip = "Everything you're carrying that your buttons can use. Click one to turn it off, and they'll leave it alone.\n\n"
+            .. "It stays off even if you run out and get more later, until you click it again.",
+    },
+}
+
+-- Everything lines up on these: icons, labels, what they're set to, and the buttons on the right.
+local WIDTH, HEIGHT, LINE, SETTING = 555, 440, 20, 26 -- the last two: a line of text, and a row with a setting
+local ICON_X, LABEL_X, CONTROL_X, SIDE_X, SIDE_WIDTH = 20, 68, 190, 405, 130
+local COLUMNS = { { LABEL_X, 114 }, { 240, 104 }, { SIDE_X, 84 } } -- where each starts, and how far in its boxes are
+local MOST_LINES = 3
+
+-- The action bars: first slot, key name and button name. The main bar has a page for each form.
+local BARS = {
+    { 1, "ACTIONBUTTON", "ActionButton" }, { 73, "ACTIONBUTTON", "ActionButton" }, { 85, "ACTIONBUTTON", "ActionButton" },
+    { 97, "ACTIONBUTTON", "ActionButton" }, { 109, "ACTIONBUTTON", "ActionButton" },
+    { 61, "MULTIACTIONBAR1BUTTON", "MultiBarBottomLeftButton" }, { 49, "MULTIACTIONBAR2BUTTON", "MultiBarBottomRightButton" },
+    { 25, "MULTIACTIONBAR3BUTTON", "MultiBarRightButton" }, { 37, "MULTIACTIONBAR4BUTTON", "MultiBarLeftButton" },
+    { 145, "MULTIACTIONBAR5BUTTON", "MultiBar5Button" }, { 157, "MULTIACTIONBAR6BUTTON", "MultiBar6Button" },
+    { 169, "MULTIACTIONBAR7BUTTON", "MultiBar7Button" },
+}
+
+-- A colored edge around a button that fades between two strengths.
+local function newGlow(parent, button, color, faint, strong, seconds)
+    local frame = CreateFrame("Frame", nil, parent)
+    frame:SetPoint("CENTER", button, "CENTER")
+    local border = frame:CreateTexture(nil, "OVERLAY")
+    border:SetAllPoints()
+    border:SetTexture("Interface\\Buttons\\UI-ActionButton-Border")
+    border:SetBlendMode("ADD")
+    border:SetVertexColor(color[1], color[2], color[3])
+    frame.pulse = frame:CreateAnimationGroup()
+    frame.pulse:SetLooping("BOUNCE")
+    local fade = frame.pulse:CreateAnimation("Alpha")
+    fade:SetFromAlpha(strong)
+    fade:SetToAlpha(faint)
+    fade:SetDuration(seconds)
+    return frame
+end
+
+local GLOW_SIZE = 1.75 -- the edge picture is this much bigger than the button it goes around
+local glows = {}
+
+-- A green glow over a bar button for a couple of seconds. It sits on top and never touches the button itself.
+local function glow(button)
+    local frame = glows[button]
+    if not frame then
+        frame = newGlow(UIParent, button, { 0.2, 1, 0.2 }, 0.2, 1, 0.35)
+        frame:SetFrameStrata("HIGH")
+        glows[button] = frame
+    end
+    local size = button:GetWidth() * button:GetEffectiveScale() / UIParent:GetEffectiveScale() * GLOW_SIZE
+    frame:SetSize(size, size)
+    frame:Show()
+    frame.pulse:Play()
+    frame.lit = (frame.lit or 0) + 1
+    local lit = frame.lit
+    C_Timer.After(2.5, function()
+        if frame.lit == lit then
+            frame.pulse:Stop()
+            frame:Hide()
+        end
+    end)
+end
+
+-- Whether the macro is on any bar. light is called with each of its buttons that you can see.
+local function onBars(name, light)
+    local found = false
+    for _, bar in ipairs(BARS) do
+        for i = 0, 11 do
+            local slot = bar[1] + i
+            if GetActionInfo(slot) == "macro" and GetActionText(slot) == name then
+                found = true
+                local button = _G[bar[3] .. (i + 1)]
+                if light and button and button:IsVisible() and (bar[3] ~= "ActionButton" or button.action == slot) then light(button) end
+            end
+        end
+    end
+    return found
+end
+
+do
+    local shining = {} -- a frame for each button that has needed one
+
+    -- A soft gold glow on the health button for as long as buff food is what it eats next. Like the green one, it
+    -- never touches the button itself. off: a fight is starting.
+    function shine(off)
+        local on = {}
+        local food = plan.health and plan.health.lines[1].item
+        if food and food.fed and db.buffFood == "unfed" and not off and not InCombatLockdown() then
+            onBars(MACROS.health, function(button)
+                local frame = shining[button] or newGlow(UIParent, button, { 1, 0.82, 0.2 }, 0.25, 1, 0.8)
+                shining[button], on[button] = frame, true
+                local size = button:GetWidth() * button:GetEffectiveScale() / UIParent:GetEffectiveScale() * GLOW_SIZE
+                frame:SetSize(size, size)
+                frame:SetFrameStrata(button:GetFrameStrata()) -- so your bags still go over it
+                frame:SetFrameLevel(button:GetFrameLevel() + 10)
+                if not frame.on then
+                    frame.on = true
+                    frame:Show()
+                    frame.pulse:Play()
+                end
+            end)
+        end
+        for button, frame in pairs(shining) do
+            if frame.on and not on[button] then
+                frame.on = false
+                frame.pulse:Stop()
+                frame:Hide()
+            end
+        end
+    end
+end
+
+-- A short note beside a section's title. It stays, or fades out after a moment.
+local function setNote(macro, message, fades)
+    if not onBars(MACROS[macro]) then message = "" end -- it says so there instead
+    for _, section in ipairs(window and window.sections or {}) do
+        if section.macro == macro then
+            section.fade:Stop()
+            section.noteFrame:SetAlpha(1)
+            section.note:SetText(message)
+            section.fading = fades
+            if fades then section.fade:Play() end
+        end
+    end
+end
+
+function showUpdated(macro, changed)
+    if not onBars(MACROS[macro], changed and glow) then
+        setNote(macro, "")
+    elseif changed then
+        setNote(macro, "|cff40ff40Bar button updated|r", true)
+    else
+        setNote(macro, "|cff808080Already up to date|r", true)
+    end
+end
+
+-- The key a macro is on, and where it is as the keybinding screen names it. Both nil if it isn't on a bar.
+local function keyFor(name)
+    local place
+    for _, bar in ipairs(BARS) do
+        for i = 0, 11 do
+            if GetActionInfo(bar[1] + i) == "macro" and GetActionText(bar[1] + i) == name then
+                local number = tonumber(bar[2]:match("BAR(%d)")) -- MULTIACTIONBAR1 is Action Bar 2, and so on
+                place = place or ("Action Bar %d, button %d"):format(number and number + 1 or 1, i + 1)
+                local key = GetBindingKey(bar[2] .. (i + 1))
+                if key then
+                    key = key:gsub("SHIFT%-", "Shift+"):gsub("CTRL%-", "Ctrl+"):gsub("ALT%-", "Alt+")
+                    return key, place
+                end
+            end
+        end
+    end
+    return nil, place
+end
+
+-- What the key button says, and its tooltip. Nothing if the macro isn't on a bar yet.
+local function keyText(macro)
+    local key, place = keyFor(MACROS[macro])
+    if key then
+        return "Key: " .. key, ("Press %s or click the button on your bar.\n\nTo change the key, click here. Then point at the glowing button on your bar and press the new key."):format(key)
+    elseif place then
+        return "Set a key", ("Click it on your bar to use it. It's on %s.\n\nIf you'd like a key too, click here. Then point at the glowing button on your bar and press the key."):format(place)
+    end
+end
+
+-- "Best food", because it's only the best for now. Pointing at it shows what's next.
+local function windowLine(line)
+    if not line then return "" end
+    if not line.item then return lineText(line) end
+    return ("|cffffd100Best %s:|r  %s (%d)"):format(line.kind:lower(), line.item.name, line.item.count)
+end
+
+-- The item a button uses now, or a gray question mark if there isn't one.
+local function showIcon(icon, part)
+    icon:SetTexture(part.icon and part.icon.icon or "Interface\\Icons\\INV_Misc_QuestionMark")
+    icon:SetDesaturated(not part.icon)
+end
+
+-- Fills in what the button does right now. Returns how many lines that took.
+local function refreshSection(section)
+    local part = plan[section.macro]
+    if not InCombatLockdown() then
+        local text, tip = keyText(section.macro)
+        section.missing:SetText(text and "" or "|TInterface\\DialogFrame\\UI-Dialog-Icon-AlertNew:16|t Not on your bars yet. Drag the icon to one.")
+        section.keyButton:SetText(text or "")
+        section.keyButton:SetShown(text ~= nil)
+        section.keyTip = tip
+        section.hint:SetShown(not text)
+        section.back:SetShown(not text)
+    end
+    showIcon(section.icon, part)
+    for i, row in ipairs(section.rows) do
+        local line = part.lines[i]
+        row.when:SetText(line and line.when or "")
+        row.what:SetText(windowLine(line))
+        row.hover.item, row.hover.line = line and line.item, line
+        row.hover:SetShown(row.hover.item ~= nil)
+        row.hover:SetWidth(math.max(1, math.min(row.what:GetStringWidth(), WIDTH - CONTROL_X - ICON_X)))
+    end
+    return #part.lines
+end
+
+local function isSet(settings)
+    for setting, value in pairs(settings) do
+        if db[setting] ~= value then return false end
+    end
+    return true
+end
+
+local function refreshSetting(row)
+    local data = row.data
+    local on = not data.needs or data.needs()
+    row.frame:SetAlpha(on and 1 or 0.5)
+    if row.dropdown then row.dropdown:GenerateMenu() end -- shows the current choice
+    if row.check then
+        row.check:SetChecked(db[row.check.setting])
+        row.check:SetEnabled(on)
+    end
+    if row.box then
+        local counts = on and db[data.number .. "On"]
+        if not row.box:HasFocus() then row.box:SetText(tostring(db[data.number])) end
+        row.box:SetEnabled(counts)
+        row.box:SetAlpha(counts and 1 or 0.4)
+    end
+    if row.button then row.button:SetShown(not data.button.when or data.button.when()) end
+end
+
+function refreshWindow()
+    if not window or not window:IsShown() or not plan.mana then return end
+    window.fewer:SetChecked(db.fewerTips)
+    for _, section in ipairs(window.sections) do section.info:SetShown(not db.fewerTips) end
+    if orderPanel and db.buffFood ~= "unfed" then orderPanel:Hide() end
+    local top = {} -- how far down each tab is filled
+    for _, section in ipairs(window.sections) do
+        local y = top[section.tab] or -30 - LINE -- under the check box at the top
+        section.header:SetPoint("TOPLEFT", 0, y)
+        section.header:SetPoint("TOPRIGHT", 0, y)
+        local height = 18 + LINE * (1 + (section.macro and refreshSection(section) or section.heads and 1 or 0))
+        for _, head in ipairs(section.heads or {}) do
+            showIcon(head.icon, plan[head.macro])
+            head.icon:SetAlpha(db.lowBanner and 1 or 0.5)
+            head.name:SetAlpha(db.lowBanner and 1 or 0.5)
+        end
+        if section.back then section.back:SetHeight(height - 6) end
+        y = y - height
+        local first, lowest, column = y, y, nil
+        for _, row in ipairs(section.settings) do
+            if row.data.column ~= column then y, column = first, row.data.column end -- back up for the next column
+            row.frame:SetPoint("TOPLEFT", 0, y)
+            row.frame:SetPoint("TOPRIGHT", 0, y)
+            refreshSetting(row)
+            y = y - SETTING
+            lowest = math.min(lowest, y)
+        end
+        top[section.tab] = lowest - 8
+    end
+    window:SetHeight(window.pages[3]:IsShown() and window.pages[3].refresh() or HEIGHT) -- taller if that list is long
+end
+
+local function hideTip() GameTooltip:Hide() end
+
+local function addTip(frame, title, tip)
+    frame:SetScript("OnEnter", function(self)
+        if db.fewerTips then return end
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:SetText(title)
+        GameTooltip:AddLine(type(tip) == "function" and tip() or tip, 1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+    frame:SetScript("OnLeave", hideTip)
+end
+
+local function showOrder(owner, line)
+    GameTooltip:SetOwner(owner, "ANCHOR_RIGHT")
+    GameTooltip:SetText("Order for " .. line.kind:lower())
+    addOrder(GameTooltip, line)
+    if not db.fewerTips then GameTooltip:AddLine("Click to pick what you don't want used", 0.1, 1, 0.1) end
+    GameTooltip:Show()
+end
+
+-- For the icon in the window: the same list as on your action bar.
+local function showWholeOrder(owner, title, macro)
+    if not plan[macro] then return end
+    GameTooltip:SetOwner(owner, "ANCHOR_RIGHT")
+    GameTooltip:SetText(title)
+    addWholeOrder(GameTooltip, plan[macro])
+    if not db.fewerTips then GameTooltip:AddLine("Drag this onto an action bar", 0.1, 1, 0.1) end
+    GameTooltip:Show()
+end
+
+-- Text centered on a line, so everything on that line is level.
+local function addText(parent, font, x, middle, text)
+    local line = parent:CreateFontString(nil, "ARTWORK", font)
+    line:SetPoint("LEFT", parent, "TOPLEFT", x, middle)
+    line:SetJustifyH("LEFT")
+    if text then line:SetText(text) end
+    return line
+end
+
+-- The check box covers the setting's name too, so you can click either.
+local function newCheck(row, setting, name, tip)
+    local check = CreateFrame("CheckButton", nil, row.frame, "UICheckButtonTemplate")
+    check.setting = setting
+    check:SetSize(24, 24)
+    check:SetMotionScriptsWhileDisabled(true)
+    check:SetScript("OnClick", function()
+        if row.box then row.box:ClearFocus() end
+        db[setting] = not db[setting]
+        refreshWindow()
+        if row.box then queue(0) end
+    end)
+    addTip(check, name, tip)
+    return check
+end
+
+local function buildCheck(row, setting, name, tip)
+    row.check = newCheck(row, setting, name, tip)
+    row.check:SetPoint("LEFT", CONTROL_X - 4, 0)
+    row.check:SetHitRectInsets(LABEL_X - CONTROL_X, 0, 0, 0) -- the name can be clicked too
+end
+
+-- One with its name after it.
+local function checkFirst(row, setting, name, tip, x)
+    local label = addText(row.frame, "GameFontHighlightSmall", x + 22, -SETTING / 2, name)
+    local check = newCheck(row, setting, name, tip)
+    check:SetPoint("LEFT", x - 4, 0)
+    check:SetHitRectInsets(0, -4 - label:GetStringWidth(), 0, 0)
+    return check
+end
+
+-- A box to type a number in.
+local function buildNumber(row, setting, name, x)
+    local box = CreateFrame("EditBox", nil, row.frame, "InputBoxTemplate")
+    box.setting = setting
+    box:SetSize(34, 18)
+    box:SetPoint("LEFT", x, 0)
+    box:SetAutoFocus(false)
+    box:SetNumeric(true)
+    box:SetMaxLetters(3)
+    box:SetJustifyH("CENTER")
+    box:SetFontObject("GameFontHighlightSmall")
+    local boxes = window.boxes
+    boxes[#boxes + 1] = box
+    local i = #boxes
+    box:SetScript("OnEnterPressed", box.ClearFocus)
+    box:SetScript("OnTabPressed", function() -- to the next checked one, or back with Shift
+        local step, count = IsShiftKeyDown() and -1 or 1, #boxes
+        for away = 1, count - 1 do
+            local other = boxes[(i - 1 + step * away) % count + 1]
+            if db[other.setting .. "On"] then return other:SetFocus() end
+        end
+    end)
+    box:SetScript("OnEscapePressed", function()
+        box:SetText(tostring(db[setting]))
+        box:ClearFocus()
+    end)
+    box:SetScript("OnEditFocusLost", function()
+        local typed = tonumber(box:GetText())
+        if typed and typed > 0 then db[setting] = typed end -- empty or 0: keep the old number
+        box:SetText(tostring(db[setting]))
+        box:HighlightText(0, 0)
+        queue(0)
+    end)
+    box:SetScript("OnEditFocusGained", function() box:HighlightText() end)
+    addTip(box, name, function()
+        local number = db[setting]
+        if not db[setting .. "On"] then return "Not checked, so you won't be reminded about these." end
+        if number == 1 then return "You're only reminded once you've run out." end
+        return ("In town, you're reminded when you have fewer than %d in total. Out in the world, it's fewer than %d."):format(number, math.ceil(number / 2))
+    end)
+    row.box = box
+end
+
+local function changed(macro)
+    clicked = macro
+    refreshWindow()
+    queue(0)
+    if InCombatLockdown() then setNote(macro, "|cffffd100Updates after combat|r") end
+end
+
+-- The buff order, beside the window. The list rearranges itself while you drag.
+local ORDER_ROW, ORDER_WIDTH = 22, 190
+local held -- the spot of the buff you're dragging
+
+local function refreshOrder()
+    if not orderPanel then return end
+    local wanted = true
+    for spot, row in ipairs(orderPanel.rows) do
+        local bonus = BONUS[buffOrder[spot] ] -- nil for the line between what you want and what you don't
+        if not bonus then wanted = false end
+        row.icon:SetShown(bonus ~= nil)
+        if bonus then
+            row.icon:SetTexture(C_Spell.GetSpellTexture(bonus.spell))
+            row.icon:SetDesaturated(not wanted)
+        end
+        row.name:SetFontObject(not bonus and "GameFontNormal" or wanted and "GameFontHighlight" or "GameFontDisable")
+        row.name:SetPoint("LEFT", bonus and 52 or 4, 0)
+        row.name:SetText(bonus and bonus.name or "Don't Eat")
+        row.number:SetText(wanted and spot .. "." or "")
+        row.glow:SetAlpha(bonus and 1 or 0)
+        row:SetAlpha(spot == held and 0.4 or 1)
+    end
+    if not held then orderPanel.dropdown:GenerateMenu() end -- shows the current choice
+    orderPanel.reason:SetText((orderReason ~= "" and orderReason .. "\n" or "") .. "Drag to change it, or drop a buff under Don't Eat.")
+end
+
+local function drag(ghost)
+    local x, y = GetCursorPosition()
+    local scale = ghost:GetEffectiveScale()
+    ghost:SetPoint("CENTER", UIParent, "BOTTOMLEFT", x / scale, y / scale)
+    local list = orderPanel.list
+    local spot = math.floor((list:GetTop() - y / list:GetEffectiveScale()) / ORDER_ROW) + 1
+    spot = math.max(1, math.min(spot, #buffOrder))
+    if spot ~= held then
+        table.insert(buffOrder, spot, table.remove(buffOrder, held))
+        held = spot
+        refreshOrder()
+    end
+end
+
+local function pickUp(row)
+    if not BONUS[buffOrder[row.spot] ] then return end
+    held = row.spot
+    orderPanel.ghost.icon:SetTexture(C_Spell.GetSpellTexture(BONUS[buffOrder[held] ].spell))
+    drag(orderPanel.ghost)
+    orderPanel.ghost:Show()
+    refreshOrder()
+end
+
+local function drop()
+    if not held then return end
+    held = nil
+    orderPanel.ghost:Hide()
+    local dragged = buffOrder
+    db.buffNever = {}
+    for spot, key in ipairs(dragged) do
+        if key == NEVER then db.buffNever = { unpack(dragged, spot + 1) } end
+    end
+    if db.buffRole == "own" then db.buffOrder = dragged end
+    checkBuffOrder()
+    -- Only moving a buff in or out of Don't Eat keeps the order you picked. Anything else makes it your own.
+    if table.concat(buffOrder, ",") ~= table.concat(dragged, ",") then
+        db.buffRole, db.buffOrder = "own", dragged
+        checkBuffOrder()
+    end
+    refreshOrder()
+    changed("health")
+end
+
+local function resetOrder()
+    db.buffRole, db.buffOrder, db.buffNever = nil, nil, nil
+    checkBuffOrder()
+    refreshOrder()
+end
+
+local function buildOrderRow(spot)
+    local row = CreateFrame("Button", nil, orderPanel.list)
+    row.spot = spot
+    row:SetHeight(ORDER_ROW)
+    row:SetPoint("TOPLEFT", 0, -(spot - 1) * ORDER_ROW)
+    row:SetPoint("TOPRIGHT", 0, -(spot - 1) * ORDER_ROW)
+    row.glow = row:CreateTexture(nil, "HIGHLIGHT")
+    row.glow:SetAllPoints()
+    row.glow:SetTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight")
+    row.glow:SetBlendMode("ADD")
+    row.number = row:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
+    row.number:SetPoint("RIGHT", row, "LEFT", 20, 0)
+    row.icon = row:CreateTexture(nil, "ARTWORK")
+    row.icon:SetSize(18, 18)
+    row.icon:SetPoint("LEFT", 26, 0)
+    row.name = row:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
+    row:RegisterForDrag("LeftButton")
+    row:SetScript("OnDragStart", pickUp)
+    row:SetScript("OnDragStop", drop)
+    return row
+end
+
+local function buildOrderPanel()
+    orderPanel = CreateFrame("Frame", "CanteenBuffOrder", window, "TooltipBackdropTemplate")
+    orderPanel:Hide()
+    orderPanel:SetSize(ORDER_WIDTH, 156 + (#BONUSES + 1) * ORDER_ROW)
+    orderPanel:EnableMouse(true)
+    orderPanel:SetScript("OnHide", drop)
+    local title = orderPanel:CreateFontString(nil, "ARTWORK", "GameFontNormal")
+    title:SetPoint("TOPLEFT", 12, -12)
+    title:SetText("Buff order")
+    orderPanel.reason = orderPanel:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
+    orderPanel.reason:SetPoint("TOPLEFT", 12, -62)
+    orderPanel.reason:SetWidth(ORDER_WIDTH - 24)
+    orderPanel.reason:SetJustifyH("LEFT")
+    orderPanel.dropdown = CreateFrame("DropdownButton", nil, orderPanel, "WowStyle1DropdownTemplate")
+    orderPanel.dropdown:SetPoint("TOPLEFT", 10, -30)
+    orderPanel.dropdown:SetWidth(ORDER_WIDTH - 20)
+    orderPanel.dropdown:SetupMenu(function(_, menu)
+        local function add(role, name, tip)
+            local radio = menu:CreateRadio(name, function() return db.buffRole == role end, function()
+                C_Timer.After(0, function() -- once the menu has closed
+                    db.buffRole = role
+                    checkBuffOrder()
+                    refreshOrder()
+                    changed("health")
+                end)
+            end)
+            radio:SetTooltip(function(tooltip)
+                if db.fewerTips then return end
+                tooltip:SetText(name)
+                tooltip:AddLine(type(tip) == "function" and tip() or tip, 1, 1, 1, true)
+            end)
+        end
+        add("auto", "Match my talents", "Goes by the talent tree you have the most points in, and changes if you respec.")
+        for _, role in ipairs(buffRoles) do add(unpack(role)) end
+        if db.buffOrder then add("own", "My own order", "The last order you made by dragging.") end
+    end)
+    local close = CreateFrame("Button", nil, orderPanel, "UIPanelCloseButton")
+    close:SetPoint("TOPRIGHT", -2, -2)
+    close:SetScript("OnClick", function() orderPanel:Hide() end)
+    orderPanel.list = CreateFrame("Frame", nil, orderPanel)
+    orderPanel.list:SetPoint("TOPLEFT", 8, -114)
+    orderPanel.list:SetPoint("BOTTOMRIGHT", -8, 42)
+    orderPanel.rows = {}
+    for spot = 1, #BONUSES + 1 do orderPanel.rows[spot] = buildOrderRow(spot) end
+
+    local reset = CreateFrame("Button", nil, orderPanel, "UIPanelButtonTemplate")
+    reset:SetSize(120, 22)
+    reset:SetPoint("BOTTOM", 0, 12)
+    reset:SetText("Reset to default")
+    reset:SetScript("OnClick", function()
+        resetOrder()
+        changed("health")
+    end)
+    addTip(reset, "Reset to default", "Goes back to matching your talents, with only Fishing under Don't Eat. Your other settings stay the same.")
+    orderPanel.reset = reset
+
+    -- The icon that follows your mouse.
+    local ghost = CreateFrame("Frame", nil, UIParent)
+    ghost:Hide()
+    ghost:SetFrameStrata("TOOLTIP")
+    ghost:SetSize(26, 26)
+    ghost.icon = ghost:CreateTexture(nil, "ARTWORK")
+    ghost.icon:SetAllPoints()
+    ghost:SetScript("OnUpdate", drag)
+    orderPanel.ghost = ghost
+end
+
+function toggleOrder()
+    if not orderPanel then buildOrderPanel() end
+    if orderPanel:IsShown() then return orderPanel:Hide() end
+    orderPanel:ClearAllPoints()
+    if window:GetRight() + ORDER_WIDTH <= UIParent:GetRight() then
+        orderPanel:SetPoint("TOPLEFT", window, "TOPRIGHT", 2, 0)
+    else
+        orderPanel:SetPoint("TOPRIGHT", window, "TOPLEFT", -2, 0)
+    end
+    refreshOrder()
+    orderPanel:Show()
+end
+
+-- The game's own dropdown.
+local function buildDropdown(row, choices, macro)
+    local dropdown = CreateFrame("DropdownButton", nil, row.frame, "WowStyle1DropdownTemplate")
+    dropdown:SetPoint("LEFT", CONTROL_X, 0)
+    dropdown:SetWidth(SIDE_X - CONTROL_X - 8)
+    dropdown:SetupMenu(function(_, menu)
+        for _, choice in ipairs(choices) do
+            local radio = menu:CreateRadio(choice[1], function() return isSet(choice[2]) end, function()
+                for setting, value in pairs(choice[2]) do db[setting] = value end
+                C_Timer.After(0, function() changed(macro) end) -- once the menu has closed
+            end)
+            radio:SetTooltip(function(tooltip)
+                if db.fewerTips then return end
+                tooltip:SetText(choice[1])
+                tooltip:AddLine(choice[3], 1, 1, 1, true)
+            end)
+        end
+    end)
+    row.dropdown = dropdown
+end
+
+-- One setting: its name on the left, what it's set to in the middle, and sometimes a button on the right.
+local function buildSetting(parent, data, macro)
+    local row = { data = data, frame = CreateFrame("Frame", nil, parent) }
+    row.frame:SetHeight(SETTING)
+    if data.number then
+        local x, boxX = unpack(COLUMNS[data.column])
+        buildNumber(row, data.number, data.text, x + boxX)
+        row.check = checkFirst(row, data.number .. "On", data.text, data.tip, x)
+        return row
+    end
+    local label = addText(row.frame, "GameFontHighlightSmall", LABEL_X, -SETTING / 2, data.text)
+    if data.choices then
+        row.hover = CreateFrame("Frame", nil, row.frame)
+        row.hover:SetPoint("LEFT", LABEL_X, 0)
+        row.hover:SetSize(label:GetStringWidth(), SETTING)
+        row.hover:EnableMouse(true)
+        addTip(row.hover, (data.text:gsub(":$", "")), data.tip)
+        buildDropdown(row, data.choices, macro)
+    else
+        buildCheck(row, data.check, data.text, data.tip)
+    end
+    if data.button then
+        local button = CreateFrame("Button", nil, row.frame, "UIPanelButtonTemplate")
+        button:SetSize(SIDE_WIDTH, 22)
+        button:SetPoint("LEFT", SIDE_X, 0)
+        button:SetText(data.button[1])
+        button:SetScript("OnClick", data.button[2])
+        addTip(button, data.button[1], data.button[3])
+        row.button = button
+    end
+    return row
+end
+
+local function addDivider(parent)
+    local divider = parent:CreateTexture(nil, "ARTWORK")
+    divider:SetColorTexture(1, 1, 1, 0.12)
+    divider:SetPoint("TOPLEFT", ICON_X, 0)
+    divider:SetPoint("TOPRIGHT", -ICON_X, 0)
+    divider:SetHeight(1)
+end
+
+-- Leaving Quick Keybind mode opens the game's Options. When Canteen opened the mode, its settings come back instead.
+local function comeBack(tries)
+    if not InCombatLockdown() then
+        if SettingsPanel and SettingsPanel:IsShown() then
+            SettingsPanel:Close(true) -- true: don't go on to the Game Menu
+        elseif GameMenuFrame:IsShown() then
+            HideUIPanel(GameMenuFrame)
+        elseif tries < 5 then -- not open yet
+            return C_Timer.After(0.05, function() comeBack(tries + 1) end)
+        end
+    end
+    if not window:IsShown() then toggleWindow() end
+end
+
+-- Opens the game's Quick Keybind mode and lights up the button.
+local returning, hooked = false, false
+local function setKey(macro)
+    if not onBars(MACROS[macro]) then return end
+    if InCombatLockdown() then return say("you can set a key when combat ends.") end
+    if not QuickKeybindFrame then C_AddOns.LoadAddOn("Blizzard_QuickKeybind") end
+    local mode = QuickKeybindFrame
+    if not mode then return Settings.OpenToCategory(Settings.KEYBINDINGS_CATEGORY_ID) end
+    if not hooked then
+        hooked = true
+        mode:HookScript("OnHide", function()
+            if not returning then return end
+            returning = false
+            comeBack(1) -- right away, so Options is never seen
+        end)
+    end
+    window:Hide()
+    ShowUIPanel(mode)
+    returning = mode:IsShown()
+    if not returning then return toggleWindow() end
+    onBars(MACROS[macro], glow)
+end
+
+-- The (i) after a section's name.
+local function buildInfo(header, title, name, tip)
+    local info = CreateFrame("Frame", nil, header)
+    info:SetSize(LINE, LINE)
+    info:SetPoint("LEFT", title, "RIGHT", 2, 0)
+    info:EnableMouse(true)
+    local picture = info:CreateTexture(nil, "ARTWORK")
+    picture:SetPoint("CENTER")
+    picture:SetSize(28, 28) -- the picture has empty space around the i
+    picture:SetTexture("Interface\\common\\help-i")
+    addTip(info, name, tip)
+    return info
+end
+
+-- The names over the columns, with the same icons as the buttons.
+local function buildHeads(header, section, columns)
+    section.heads = {}
+    for i, column in ipairs(columns) do
+        local x, middle = COLUMNS[i][1], -12 - LINE * 1.5
+        local icon = header:CreateTexture(nil, "ARTWORK")
+        icon:SetSize(16, 16)
+        icon:SetPoint("LEFT", header, "TOPLEFT", x, middle)
+        section.heads[i] = { macro = column[2], icon = icon, name = addText(header, "GameFontNormalSmall", x + 22, middle, column[1]) }
+    end
+end
+
+local function buildHeader(content, section, data)
+    local header = CreateFrame("Frame", nil, content)
+    header:SetHeight(LINE)
+    section.header = header
+    addDivider(header)
+    if not data.macro then -- a section without a button
+        local title = addText(header, "GameFontNormal", LABEL_X, -12 - LINE / 2, data.title)
+        section.info = buildInfo(header, title, data.title, data.tip)
+        if data.columns then buildHeads(header, section, data.columns) end
+        return
+    end
+    local button = CreateFrame("Button", nil, header)
+    button:SetSize(38, 38)
+    button:SetPoint("TOPLEFT", ICON_X, -14)
+    section.icon = button:CreateTexture(nil, "ARTWORK")
+    section.icon:SetAllPoints()
+    button:RegisterForDrag("LeftButton")
+    button:SetScript("OnDragStart", function()
+        local index = GetMacroIndexByName(MACROS[data.macro])
+        if index > 0 and not InCombatLockdown() then PickupMacro(index) end
+    end)
+    button:SetScript("OnEnter", function(self) showWholeOrder(self, data.title, data.macro) end)
+    button:SetScript("OnLeave", hideTip)
+    -- A slow gold pulse until it's on a bar.
+    section.hint = newGlow(header, button, { 1, 0.82, 0 }, 0.25, 0.8, 1)
+    section.hint:SetSize(38 * GLOW_SIZE, 38 * GLOW_SIZE)
+    section.hint:SetScript("OnShow", function() section.hint.pulse:Play() end)
+    section.hint.pulse:Play()
+
+    local middle = -12 - LINE / 2
+    section.title = addText(header, "GameFontNormal", LABEL_X, middle, data.title)
+    section.info = buildInfo(header, section.title, data.title, data.order)
+    -- When it isn't on a bar: a gold section that says so.
+    section.missing = addText(header, "GameFontNormal", CONTROL_X, middle)
+    section.back = header:CreateTexture(nil, "BACKGROUND")
+    section.back:SetPoint("TOPLEFT", ICON_X - 8, -3)
+    section.back:SetPoint("TOPRIGHT", 8 - ICON_X, -3)
+    section.back:SetTexture("Interface\\TargetingFrame\\UI-StatusBar")
+    section.back:SetVertexColor(1, 0.82, 0)
+    section.back:SetAlpha(0.2)
+    -- The same button as the game's own keybinding screen.
+    section.keyButton = CreateFrame("Button", nil, header, "UIMenuButtonStretchTemplate")
+    section.keyButton:SetSize(SIDE_WIDTH, 22)
+    section.keyButton:SetPoint("LEFT", header, "TOPLEFT", SIDE_X, middle)
+    section.keyButton.Text:SetWidth(SIDE_WIDTH - 12)
+    section.keyButton.Text:SetWordWrap(false)
+    section.keyButton:SetScript("OnClick", function() setKey(data.macro) end)
+    addTip(section.keyButton, "Keybind", function() return section.keyTip or "" end)
+    section.noteFrame = CreateFrame("Frame", nil, header)
+    section.noteFrame:SetAllPoints()
+    section.note = addText(section.noteFrame, "GameFontHighlightSmall", CONTROL_X, middle)
+    section.fade = section.noteFrame:CreateAnimationGroup()
+    section.fade:SetToFinalAlpha(true)
+    local fade = section.fade:CreateAnimation("Alpha")
+    fade:SetFromAlpha(1)
+    fade:SetToAlpha(0)
+    fade:SetStartDelay(1.5)
+    fade:SetDuration(1)
+    section.fade:SetScript("OnFinished", function() section.note:SetText("") end)
+    section.rows = {}
+    for i = 1, MOST_LINES do
+        local row = {
+            when = addText(header, "GameFontHighlightSmall", LABEL_X, middle - LINE * i),
+            what = addText(header, "GameFontHighlightSmall", CONTROL_X, middle - LINE * i),
+        }
+        row.what:SetWidth(WIDTH - CONTROL_X - ICON_X)
+        row.what:SetWordWrap(false)
+        -- Covers just the text. Shows the whole order, and opens the Don't Use tab.
+        row.hover = CreateFrame("Frame", nil, header)
+        row.hover:SetPoint("LEFT", header, "TOPLEFT", CONTROL_X, middle - LINE * i)
+        row.hover:SetHeight(LINE)
+        row.hover:EnableMouse(true)
+        row.hover:SetScript("OnEnter", function(self)
+            if self.item then showOrder(self, self.line) end
+        end)
+        row.hover:SetScript("OnMouseUp", function(_, button)
+            if button == "LeftButton" then window.showTab(3) end
+        end)
+        row.hover:SetScript("OnLeave", hideTip)
+        section.rows[i] = row
+    end
+end
+
+-- Every setting, and the banner's spot. What you've carried before isn't a setting, so it's kept. Items you've
+-- turned off stay off until you click them.
+local function reset()
+    for _, box in ipairs(window.boxes) do box:ClearFocus() end -- or it would save what's typed in it
+    for setting, value in pairs(DEFAULTS) do db[setting] = value end
+    resetOrder()
+    db.bannerSpot = nil
+    if banner then
+        banner:Hide()
+        banner:ClearAllPoints()
+        banner:SetPoint("TOP", 0, -80)
+    end
+    refreshWindow()
+    queue(0)
+end
+
+StaticPopupDialogs.CANTEEN_RESET = {
+    text = "Reset all of Canteen's settings to their defaults?\n\nYour buttons and keys stay where they are.",
+    button1 = YES,
+    button2 = NO,
+    OnAccept = reset,
+    timeout = 0,
+    whileDead = true,
+    hideOnEscape = true,
+}
+
+local function showTab(id)
+    PanelTemplates_SetTab(window, id)
+    for i, page in ipairs(window.pages) do page:SetShown(i == id) end
+    if orderPanel then orderPanel:Hide() end
+    for _, box in ipairs(window.boxes) do box:ClearFocus() end
+    refreshWindow()
+end
+
+-- The Don't Use tab: the same numbered lists as the tooltips, where you can click a row to turn it off. It stays in its
+-- place, gray, and the rest are numbered without it. Ones you aren't carrying are listed last, so you can turn them back on.
+local function buildItems(tab)
+    -- Their places here are saved with the items you've turned off, so add new ones at the end.
+    local GROUPS = {
+        { "Food", "health", "meal" }, { "Water", "mana", "meal" }, { "Healing potions", "health", "potion" }, { "Bandages", "health", "bandage" },
+        { "Healthstones", "health", "stone" }, { "Mana potions", "mana", "potion" }, { "Mana gems", "mana", "gem" },
+    }
+    -- Where a column's names start, how wide its rows are, and the groups in it.
+    local LISTS = { { LABEL_X, 264, { 1, 5, 3, 4 } }, { 336, 249, { 2, 7, 6 } } }
+    local TOP, GUTTER = -110, 46 -- the number and icon go in the gutter, before the name
+    local labels, rows = {}, {}
+
+    local function newText(font, x, y, text)
+        local line = tab:CreateFontString(nil, "ARTWORK", font)
+        line:SetPoint("TOPLEFT", x, y)
+        line:SetText(text)
+        return line
+    end
+    newText("GameFontHighlightSmall", LABEL_X, -86, "Click anything you don't want used. Click it again to turn it back on.")
+    local empty = newText("GameFontDisable", LABEL_X, TOP - 4, "You aren't carrying anything your buttons can use.")
+    for i, group in ipairs(GROUPS) do labels[i] = newText("GameFontNormalSmall", LABEL_X, TOP, group[1]) end
+
+    -- Why buff food isn't being used: a word or two for the row, the whole reason for its tooltip, and whether it's
+    -- because its buffs are under Don't Eat in the buff order.
+    local function whySaved(item)
+        if db.buffFood ~= "unfed" then return "saved", "Saved, because \"Eat buff food\" is set to Never." end
+        if not item.fed then return "saved", "Saved, because its bonus isn't the Well Fed buff." end
+        local wanted, names = true, {}
+        for _, key in ipairs(buffOrder) do
+            if key == NEVER then
+                wanted = false
+            elseif item.bonus[key] then
+                if wanted then return "saved", "Saved for when you aren't Well Fed." end
+                names[#names + 1] = BONUS[key].name
+            end
+        end
+        if #names == 0 then return "saved", "Saved for when you aren't Well Fed." end
+        return (#names == 1 and names[1] or "buffs") .. " off", ("Skipped, because %s %s under Don't Eat in your buff order."):format(table.concat(names, " and "), #names == 1 and "is" or "are"), true
+    end
+
+    local function showTip(self)
+        local entry = self.entry
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:SetItemByID(entry.id)
+        if db.skipped[entry.id] then
+            GameTooltip:AddLine("Turned off. Click to use it again.", 1, 0.3, 0.3)
+        else
+            if entry.reason then GameTooltip:AddLine(entry.reason, 1, entry.buffOff and 0.3 or 1, entry.buffOff and 0.3 or 1, true) end
+            GameTooltip:AddLine(entry.buffOff and "Click to open your buff order." or "Click to stop using this.", 0.1, 1, 0.1)
+        end
+        GameTooltip:Show()
+    end
+
+    local function click(self)
+        local entry = self.entry
+        if db.skipped[entry.id] then
+            db.skipped[entry.id] = nil
+        elseif entry.buffOff then
+            return toggleOrder() -- that's where it was turned off
+        else
+            db.skipped[entry.id] = { group = entry.group, icon = entry.icon, name = entry.name }
+        end
+        refreshWindow()
+        if self:IsShown() then showTip(self) else hideTip() end
+        queue(0)
+    end
+
+    local function newRow()
+        local row = CreateFrame("Button", nil, tab)
+        row:SetHeight(LINE)
+        row:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
+        row.number = row:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+        row.number:SetPoint("RIGHT", row, "LEFT", 21, 0)
+        row.cross = row:CreateTexture(nil, "ARTWORK")
+        row.cross:SetSize(14, 14)
+        row.cross:SetPoint("RIGHT", row, "LEFT", 21, 0)
+        row.cross:SetTexture("Interface\\RaidFrame\\ReadyCheck-NotReady")
+        row.icon = row:CreateTexture(nil, "ARTWORK")
+        row.icon:SetSize(16, 16)
+        row.icon:SetPoint("LEFT", 25, 0)
+        row.why = row:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+        row.why:SetPoint("RIGHT", -4, 0)
+        row.name = row:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+        row.name:SetPoint("LEFT", GUTTER, 0)
+        row.name:SetPoint("RIGHT", row.why, "LEFT", -6, 0)
+        row.name:SetJustifyH("LEFT")
+        row.name:SetWordWrap(false)
+        row:SetScript("OnClick", click)
+        row:SetScript("OnEnter", showTip)
+        row:SetScript("OnLeave", hideTip)
+        return row
+    end
+
+    -- A group's rows: in the order they get used, then buff food that's being saved, then ones you aren't carrying.
+    local function entriesFor(i, here, maxHealth, maxMana)
+        local field, kind = GROUPS[i][2], GROUPS[i][3]
+        local entries, placed, number = {}, {}, 0
+        local function add(item, used)
+            local off = db.skipped[item.id] ~= nil
+            if used and not off then number = number + 1 end
+            placed[item.id] = true
+            local why, reason, buffOff = reasonFor(item, field), nil, nil
+            if not used and not off then why, reason, buffOff = whySaved(item) end
+            entries[#entries + 1] = { id = item.id, group = i, icon = item.icon, name = item.name, why = why, off = off or buffOff or false,
+                count = item.count, number = used and not off and number or nil, reason = reason, buffOff = buffOff }
+        end
+        for _, item in ipairs(inPriority(plan.bag, field, kind, kind == "potion" and (field == "health" and maxHealth or maxMana) or nil)) do add(item, true) end
+        for _, item in ipairs(plan.bag) do
+            if item[kind] and item[field] > 0 and not placed[item.id] then add(item, false) end
+        end
+        local gone = {}
+        for id, off in pairs(db.skipped) do
+            if off.group == i and not here[id] then
+                gone[#gone + 1] = { id = id, group = i, icon = off.icon, name = off.name or C_Item.GetItemNameByID(id) or "Item " .. id, why = "none in your bags", off = true }
+            end
+        end
+        table.sort(gone, function(a, b) return a.id < b.id end)
+        for _, entry in ipairs(gone) do entries[#entries + 1] = entry end
+        return entries
+    end
+
+    -- Returns how tall the window has to be.
+    function tab.refresh()
+        local here, used, lowest = {}, 0, TOP
+        local maxHealth, maxMana = maxHealthAndMana()
+        for _, item in ipairs(plan.bag) do here[item.id] = true end
+        for _, list in ipairs(LISTS) do
+            local x, y = list[1], TOP
+            for _, i in ipairs(list[3]) do
+                local mine = (GROUPS[i][2] ~= "mana" or maxMana > 0) and (GROUPS[i][3] ~= "gem" or IS_MAGE)
+                local entries = mine and entriesFor(i, here, maxHealth, maxMana) or {}
+                labels[i]:SetShown(#entries > 0)
+                if #entries > 0 then
+                    labels[i]:SetPoint("TOPLEFT", x, y - 4)
+                    y = y - LINE
+                    for _, entry in ipairs(entries) do
+                        used = used + 1
+                        local row = rows[used] or newRow()
+                        rows[used], row.entry = row, entry
+                        row:SetPoint("TOPLEFT", x - GUTTER, y)
+                        row:SetWidth(list[2])
+                        local font = entry.number and "GameFontHighlightSmall" or "GameFontDisableSmall"
+                        row.name:SetFontObject(font)
+                        row.why:SetFontObject(font)
+                        row.number:SetText(entry.number and entry.number .. "." or "")
+                        row.cross:SetShown(entry.off)
+                        row.icon:SetTexture(entry.icon)
+                        row.icon:SetDesaturated(entry.off)
+                        row.name:SetText(entry.count and not InCombatLockdown() and ("%s (%d)"):format(entry.name, entry.count) or entry.name)
+                        row.why:SetText(entry.why)
+                        row:Show()
+                        y = y - LINE
+                    end
+                    y = y - 8
+                    lowest = math.min(lowest, y)
+                end
+            end
+        end
+        for i = used + 1, #rows do rows[i]:Hide() end
+        empty:SetShown(used == 0)
+        tab.rows = rows
+        return math.max(HEIGHT, 12 - lowest)
+    end
+end
+-- The game's own tabs, under the window.
+local function buildTabs()
+    local tabs = {}
+    for id, name in ipairs(TABS) do
+        local tab = CreateFrame("Button", "CanteenFrameTab" .. id, window, "PanelTabButtonTemplate")
+        tab:SetID(id)
+        tab:SetText(name)
+        if id == 1 then
+            tab:SetPoint("TOPLEFT", window, "BOTTOMLEFT", 11, 2)
+        else
+            tab:SetPoint("TOPLEFT", tabs[id - 1], "TOPRIGHT", 3, 0)
+        end
+        tab:SetScript("OnClick", function() showTab(id) end)
+        tabs[id] = tab
+    end
+    window.Tabs = tabs -- where the game's own code looks for them
+    PanelTemplates_SetNumTabs(window, #tabs)
+    window:SetClampRectInsets(0, 0, 0, -30) -- keeps the tabs on the screen too
+end
+
+local function buildWindow()
+    window = CreateFrame("Frame", "CanteenFrame", UIParent, "ButtonFrameTemplate")
+    window:Hide()
+    ButtonFrameTemplate_HidePortrait(window)
+    ButtonFrameTemplate_HideButtonBar(window)
+    ButtonFrameTemplate_HideAttic(window)
+    window:SetTitle("Canteen")
+    window:SetSize(WIDTH, HEIGHT)
+    window:SetPoint("TOP", 0, -160)
+    window:SetToplevel(true)
+    window:SetClampedToScreen(true)
+    window:EnableMouse(true)
+    window:SetMovable(true)
+    window:RegisterForDrag("LeftButton")
+    window:SetScript("OnDragStart", window.StartMoving)
+    window:SetScript("OnDragStop", window.StopMovingOrSizing)
+    window:SetScript("OnShow", function()
+        refreshWindow()
+        queue(0)
+    end)
+    window:SetScript("OnHide", function()
+        hideTest()
+        for _, section in ipairs(window.sections) do
+            if section.fading then setNote(section.macro, "") end
+        end
+    end)
+    tinsert(UISpecialFrames, "CanteenFrame") -- Escape closes it
+
+    local content = CreateFrame("Frame", nil, window)
+    content:SetAllPoints()
+    content:SetFrameLevel(window.Inset:GetFrameLevel() + 5)
+    window.fewer = CreateFrame("CheckButton", nil, content, "UICheckButtonTemplate")
+    window.fewer:SetSize(24, 24)
+    window.fewer:SetPoint("LEFT", content, "TOPLEFT", ICON_X - 4, -26 - LINE / 2)
+    local label = window.fewer:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+    label:SetPoint("LEFT", window.fewer, "RIGHT", -1, 0)
+    label:SetText("I know how this works, show fewer tooltips")
+    window.fewer:SetHitRectInsets(0, -(label:GetStringWidth() + 6), 0, 0)
+    window.fewer:SetScript("OnClick", function()
+        db.fewerTips = not db.fewerTips
+        hideTip()
+        refreshWindow()
+    end)
+    addTip(window.fewer, "Fewer tooltips", "Hides the ones that explain how things work, and the (i) icons. "
+        .. "You can still point at your food, water and other items to see their order.")
+
+    window.reset = CreateFrame("Button", nil, content, "UIPanelButtonTemplate")
+    window.reset:SetSize(SIDE_WIDTH, 22)
+    window.reset:SetPoint("LEFT", content, "TOPLEFT", SIDE_X, -26 - LINE / 2)
+    window.reset:SetText("Reset to defaults")
+    window.reset:SetScript("OnClick", function() StaticPopup_Show("CANTEEN_RESET") end)
+    addTip(window.reset, "Reset to defaults", "Puts every setting back to how it started, and the banner back in its first spot. Your buttons and keys stay where they are, and items you've turned off stay off.")
+
+    window.sections, window.boxes, window.pages = {}, {}, {}
+    for id = 1, #TABS do
+        window.pages[id] = CreateFrame("Frame", nil, content)
+        window.pages[id]:SetAllPoints()
+    end
+    for i, data in ipairs(SECTIONS) do
+        local page = window.pages[data.tab]
+        local section = { macro = data.macro, tab = data.tab, settings = {} }
+        buildHeader(page, section, data)
+        for j, setting in ipairs(data) do section.settings[j] = buildSetting(page, setting, data.macro) end
+        window.sections[i] = section
+    end
+    buildItems(window.pages[3])
+    buildTabs()
+    window.showTab = showTab
+    showTab(1)
+end
+
+function toggleWindow()
+    if not db then return end
+    if not window then buildWindow() end
+    window:SetShown(not window:IsShown())
+end
+
+-- For the banner, since its settings are on that tab.
+function openRestocking()
+    if not window or not window:IsShown() then toggleWindow() end
+    if window then showTab(2) end
+end
+
+SLASH_CANTEEN1 = "/canteen"
+SlashCmdList.CANTEEN = toggleWindow
+
+-- Events ---------------------------------------------------------------------------------------
+
+local events = CreateFrame("Frame")
+local handlers = {}
+
+function handlers.PLAYER_LOGIN()
+    if not CanteenDB then -- this character's first time
+        CanteenDB = { isNew = true }
+        print(("|cffff7d0aCanteen %s:|r Drag the buttons to your bars. To open the window again later, type /canteen."):format(C_AddOns.GetAddOnMetadata("Canteen", "Version")))
+    end
+    db = CanteenDB
+    if ForeverLevelingBiS_API and ForeverLevelingBiS_API.OnChanged and not events.listening then
+        events.listening = true
+        local waiting = false
+        ForeverLevelingBiS_API.OnChanged(function() -- your level, spec or weights, but also bags and gear, so not every time
+            if waiting then return end
+            waiting = true
+            C_Timer.After(1, function()
+                waiting = false
+                handlers.TRAIT_CONFIG_UPDATED()
+            end)
+        end)
+    end
+    -- From when the banner had more settings, and there was a panel at vendors.
+    if db.lowBanner == nil then db.lowBanner = db.remindTown or db.remindAnywhere or db.reminder ~= nil and db.reminder ~= "never" end
+    for _, old in ipairs({ "reminder", "remindTown", "remindAnywhere", "remindVendor", "vendorLevel", "vendorLow", "bannerLocked", "shine" }) do db[old] = nil end
+    if db.saveBuffFood ~= nil then -- from when it was yes or no
+        db.buffFood = db.saveBuffFood == "unfed" and "unfed" or db.saveBuffFood and "never" or "always"
+        db.saveBuffFood, db.buffFirst, db.buffSecond = nil, nil, nil
+    end
+    checkBuffOrder()
+    for setting, value in pairs(DEFAULTS) do
+        if db[setting] == 0 then db[setting], db[setting .. "On"] = value, false end -- 0 used to mean never
+        if type(db[setting]) ~= type(value) then db[setting] = value end
+    end
+    if db.healWith ~= "stone-potion" and db.healWith ~= "stone" then db.healWith = DEFAULTS.healWith end -- choices that are gone now
+    if db.manaWith ~= "gem" then db.manaWith = DEFAULTS.manaWith end
+    if type(db.skipped) ~= "table" then db.skipped = {} end -- items you've turned off, each with its group and icon
+    if type(db.carried) ~= "table" then db.carried = {} end -- kinds of supplies you've had, with an icon for each
+    if AddonCompartmentFrame and AddonCompartmentFrame.RegisterAddon then
+        AddonCompartmentFrame:RegisterAddon({
+            text = "Canteen",
+            icon = "Interface\\AddOns\\Canteen\\Logo.tga",
+            notCheckable = true,
+            func = toggleWindow,
+        })
+    end
+    queue(2)
+end
+
+function handlers.BAG_UPDATE_DELAYED() queue() end
+
+function handlers.PLAYER_REGEN_ENABLED() queue() end
+
+function handlers.PLAYER_REGEN_DISABLED() if db then shine(true) end end
+
+-- Town has its own timer, so it tells you again even if you were told on the way there.
+local wasResting, lastTown = false, -math.huge
+function handlers.PLAYER_UPDATE_RESTING()
+    local resting = IsResting()
+    if resting ~= wasResting then dismissed = false end
+    if resting and not wasResting and db and db.lowBanner and GetTime() - lastTown > 300 and remind(20) then lastTown = GetTime() end
+    wasResting = resting
+end
+
+-- Keeps the key in the window right while you drag icons around or change keys.
+local keysChanged = false
+local function showKeys()
+    if keysChanged or not window or not window:IsShown() then return end
+    keysChanged = true
+    C_Timer.After(0, function()
+        keysChanged = false
+        refreshWindow()
+    end)
+end
+do -- the button can move, or its page can turn when you change form
+    local soon = false
+    local function lookAgain()
+        if soon or not db then return end
+        soon = true
+        C_Timer.After(0, function()
+            soon = false
+            shine()
+        end)
+    end
+    handlers.ACTIONBAR_PAGE_CHANGED = lookAgain
+    handlers.UPDATE_BONUS_ACTIONBAR = lookAgain
+    function handlers.ACTIONBAR_SLOT_CHANGED()
+        showKeys()
+        lookAgain()
+    end
+end
+handlers.UPDATE_BINDINGS = showKeys
+
+function handlers.ITEM_DATA_LOAD_RESULT(id)
+    if waiting[id] then
+        waiting[id] = nil
+        queue()
+    end
+end
+
+function handlers.SPELL_DATA_LOAD_RESULT(spell)
+    if textReady[spell] == false then
+        textReady[spell] = true
+        queue()
+    end
+end
+
+-- What you can use may have changed, so read your supplies again. Everything else in your bags stays known,
+-- because these happen often: every skill point is one.
+local function readAgain()
+    for id, item in pairs(known) do
+        if item then known[id] = nil end
+    end
+    queue()
+end
+
+-- New talents, your other spec or a new level can mean another buff order, unless it's your own.
+function handlers.TRAIT_CONFIG_UPDATED()
+    if not db or db.buffRole == "own" then return end
+    local before = table.concat(buffOrder, ",") .. orderReason
+    checkBuffOrder()
+    if table.concat(buffOrder, ",") .. orderReason == before then return end
+    refreshOrder()
+    queue()
+end
+handlers.ACTIVE_COMBAT_CONFIG_CHANGED = handlers.TRAIT_CONFIG_UPDATED
+handlers.ACTIVE_TALENT_GROUP_CHANGED = handlers.TRAIT_CONFIG_UPDATED
+
+function handlers.PLAYER_ENTERING_WORLD()
+    known = {}
+    handlers.TRAIT_CONFIG_UPDATED() -- they may not have been ready when you logged in
+    queue()
+end
+handlers.PLAYER_LEVEL_UP = readAgain
+handlers.ZONE_CHANGED_NEW_AREA = readAgain
+handlers.SKILL_LINES_CHANGED = readAgain
+
+for event in pairs(handlers) do events:RegisterEvent(event) end
+
+-- Only yours, because this one happens constantly.
+function handlers.UNIT_AURA()
+    if db and db.buffFood == "unfed" and not InCombatLockdown() and isWellFed() ~= fed then queue() end
+end
+events:RegisterUnitEvent("UNIT_AURA", "player")
+events:SetScript("OnEvent", function(_, event, ...) handlers[event](...) end)
