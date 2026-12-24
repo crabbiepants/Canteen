@@ -1,0 +1,83 @@
+name: Something's off
+description: A button did the wrong thing, or nothing at all.
+labels: ["bug"]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you pressed, what it did, and what you expected. "It's broken" is harder to fix.
+      placeholder: I pressed Mana out of combat. It drank Melon Juice, but I had Moonberry Juice in my bags.
+    validations:
+      required: true
+  - type: dropdown
+    id: button
+    attributes:
+      label: Which part?
+      multiple: true
+      options:
+        - Health button
+        - Mana button
+        - Bandage button
+        - Canteen's window
+        - Low supplies banner
+        - Something else
+    validations:
+      required: true
+  - type: dropdown
+    id: when
+    attributes:
+      label: When?
+      options:
+        - Out of combat
+        - In combat
+        - In a battleground
+        - Any time
+    validations:
+      required: true
+  - type: dropdown
+    id: class
+    attributes:
+      label: Your class
+      options:
+        - Druid
+        - Hunter
+        - Mage
+        - Paladin
+        - Priest
+        - Rogue
+        - Shaman
+        - Warlock
+        - Warrior
+    validations:
+      required: true
+  - type: input
+    id: level
+    attributes:
+      label: Your level
+      placeholder: "38"
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Canteen version
+      description: It's in the CurseForge app, or near the top of Canteen.toc.
+      placeholder: "1.1"
+    validations:
+      required: true
+  - type: textarea
+    id: error
+    attributes:
+      label: Lua error
+      description: Type `/console scriptErrors 1` in the game's chat, then make it happen again. If an error window opens, click in the text, press Ctrl+C and paste it here. Type `/console scriptErrors 0` to turn it back off.
+      render: text
+    validations:
+      required: false
+  - type: upload
+    id: screenshots
+    attributes:
+      label: Screenshots
+      description: Canteen's window or the button's tooltip helps most. Crop out chat and names if you'd rather not share them.
+    validations:
+      required: false

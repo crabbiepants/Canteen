@@ -117,7 +117,7 @@ There's an optional banner for when you're short on supplies. It's off until you
 
 ## Something's off?
 
-Open an issue with your class, your level and what you pressed. "It's broken" is harder to fix.
+[Tell me about it](https://github.com/crabbiepants/Canteen/issues/new/choose). There's a short form that asks for your class, your level and what you pressed. "It's broken" is harder to fix.
 
 ## For developers
 
