@@ -31,7 +31,9 @@ local IS_MAGE = select(2, UnitClass("player")) == "MAGE" -- only mages can use m
 local db
 local plan = {}
 local window, shine, refreshWindow, remindIfNew, showUpdated, toggleWindow, openRestocking
+local LOGO = "Interface\\AddOns\\Canteen\\Logo.tga"
 local clicked -- the macro whose setting you just changed, until it's written
+local byYou = false -- you just changed something, so there's a sound if it changes a macro
 
 local function say(text) print("|cffff7d0aCanteen:|r " .. text) end
 
@@ -733,6 +735,8 @@ local function update()
     plan = makePlan()
     local changed = {}
     for key, name in pairs(MACROS) do changed[key] = writeMacro(name, plan[key].body) end
+    if byYou and (changed.health or changed.mana or changed.bandage) then PlaySound(SOUNDKIT.IG_ABILITY_ICON_DROP) end
+    byYou = false
     shine()
     refreshWindow()
     if clicked then
@@ -990,9 +994,16 @@ local function lineText(line, hideCount)
         or "|cff808080" .. line.none .. "|r")
 end
 
--- What decides an item's place: the buff if it goes by your buff order, or how much it restores.
-local function reasonFor(item, field)
-    return db.buffFood == "unfed" and item.bonusText ~= "" and item.bonusText or ("%s %s"):format(BreakUpLargeNumbers(math.floor(item[field])), field)
+local GOLD, DIM_GOLD = "|cffffd100", "|cffb39200" -- for buffs, like the glow on your bar
+
+-- What you get from an item: how much it restores, then its buff. Some food gives both health and mana.
+local function reasonFor(item, field, buffColor)
+    local function restores(what) return ("%s %s"):format(BreakUpLargeNumbers(math.floor(item[what])), what) end
+    local other = field == "health" and "mana" or "health"
+    local text = restores(field) .. (item[other] > 0 and ", " .. restores(other) or "")
+    if not item.buff then return text end
+    local buff = item.bonusText ~= "" and item.bonusText or item.fed and "Well Fed" or "plus a buff"
+    return text .. "  " .. (buffColor and buffColor .. buff .. "|r" or buff)
 end
 
 -- Everything of one kind you're carrying, in the order it gets used.
@@ -1003,7 +1014,8 @@ local function addOrder(tooltip, line)
     for i, item in ipairs(line.order) do
         local shade = i == 1 and 1 or 0.7
         local count = InCombatLockdown() and "" or (" (%d)"):format(item.count)
-        tooltip:AddDoubleLine(("%d.  |T%s:16|t %s%s"):format(i, item.icon, item.name, count), reasonFor(item, field), shade, shade, shade, shade, shade, shade)
+        tooltip:AddDoubleLine(("%d.  |T%s:16|t %s%s"):format(i, item.icon, item.name, count),
+            reasonFor(item, field, i == 1 and GOLD or DIM_GOLD), shade, shade, shade, shade, shade, shade)
     end
 end
 
@@ -1097,9 +1109,9 @@ local SECTIONS = {
         {
             text = "Eat buff food:", tip = "Buff food is food that also makes you Well Fed or gives you another bonus.",
             choices = {
-                { "Never", { buffFood = "never" }, "Only eats plain food, so your buff food is saved for when you want it." },
+                { "Never", { buffFood = "never" }, "Only eats plain food and leaves your buff food alone." },
                 { "When I'm not Well Fed", { buffFood = "unfed" }, "Eats food that makes you Well Fed first, then goes back to plain food once you have the buff. "
-                    .. "In the buff's last 30 seconds, buff food is next again. The button on your bar shines when it is. Food with other bonuses is still saved." },
+                    .. "In the buff's last 30 seconds, buff food is next again. The button on your bar shines when it is. Food with other bonuses is still left alone." },
                 { "Like any other food", { buffFood = "always" }, "Conjured food still goes first, then whatever restores the most health." },
             },
             button = { "Buff order", function() toggleOrder() end, "Opens the list of buffs, so you can pick a role or drag them into the order you want. Canteen goes down the list "
@@ -1159,8 +1171,9 @@ local SECTIONS = {
 }
 
 -- Everything lines up on these: icons, labels, what they're set to, and the buttons on the right.
-local WIDTH, HEIGHT, LINE, SETTING = 555, 440, 20, 26 -- the last two: a line of text, and a row with a setting
+local WIDTH, HEIGHT, LINE, SETTING = 555, 448, 20, 26 -- the last two: a line of text, and a row with a setting
 local ICON_X, LABEL_X, CONTROL_X, SIDE_X, SIDE_WIDTH = 20, 68, 190, 405, 130
+local FOOTER = 20 -- the middle of the bottom row, from the bottom
 local COLUMNS = { { LABEL_X, 114 }, { 240, 104 }, { SIDE_X, 84 } } -- where each starts, and how far in its boxes are
 local MOST_LINES = 3
 
@@ -1388,7 +1401,7 @@ function refreshWindow()
     if orderPanel and db.buffFood ~= "unfed" then orderPanel:Hide() end
     local top = {} -- how far down each tab is filled
     for _, section in ipairs(window.sections) do
-        local y = top[section.tab] or -30 - LINE -- under the check box at the top
+        local y = top[section.tab] or -26 -- under the title bar
         section.header:SetPoint("TOPLEFT", 0, y)
         section.header:SetPoint("TOPRIGHT", 0, y)
         local height = 18 + LINE * (1 + (section.macro and refreshSection(section) or section.heads and 1 or 0))
@@ -1410,7 +1423,7 @@ function refreshWindow()
         end
         top[section.tab] = lowest - 8
     end
-    window:SetHeight(window.pages[3]:IsShown() and window.pages[3].refresh() or HEIGHT) -- taller if that list is long
+    if window.pages[3]:IsShown() then window.pages[3].refresh() end
 end
 
 local function hideTip() GameTooltip:Hide() end
@@ -1426,21 +1439,8 @@ local function addTip(frame, title, tip)
     frame:SetScript("OnLeave", hideTip)
 end
 
--- Puts a long tooltip beside the window, level with what you're pointing at, so it doesn't cover anything.
-local TIP_ROOM = 340 -- about as wide as they get
-
-local function tipBeside(owner)
-    GameTooltip:SetOwner(owner, "ANCHOR_NONE")
-    GameTooltip:ClearAllPoints()
-    if window:GetLeft() >= TIP_ROOM then
-        GameTooltip:SetPoint("TOPRIGHT", owner, "TOPLEFT", window:GetLeft() - owner:GetLeft() - 4, 0)
-    else
-        GameTooltip:SetPoint("TOPLEFT", owner, "TOPRIGHT", window:GetRight() - owner:GetRight() + 4, 0)
-    end
-end
-
 local function showOrder(owner, line)
-    tipBeside(owner)
+    GameTooltip:SetOwner(owner, "ANCHOR_RIGHT")
     GameTooltip:SetText("Order for " .. line.kind:lower())
     addOrder(GameTooltip, line)
     if not db.fewerTips then GameTooltip:AddLine("Click to pick what you don't want used", 0.1, 1, 0.1) end
@@ -1450,7 +1450,7 @@ end
 -- For the icon in the window: the same list as on your action bar.
 local function showWholeOrder(owner, title, macro)
     if not plan[macro] then return end
-    tipBeside(owner)
+    GameTooltip:SetOwner(owner, "ANCHOR_RIGHT")
     GameTooltip:SetText(title)
     addWholeOrder(GameTooltip, plan[macro])
     if not db.fewerTips then GameTooltip:AddLine("Drag this onto an action bar", 0.1, 1, 0.1) end
@@ -1541,14 +1541,14 @@ local function buildNumber(row, setting, name, x)
 end
 
 local function changed(macro)
-    clicked = macro
+    clicked, byYou = macro, true
     refreshWindow()
     queue(0)
     if InCombatLockdown() then setNote(macro, "|cffffd100Updates after combat|r") end
 end
 
 -- The buff order, beside the window. The list rearranges itself while you drag.
-local ORDER_ROW, ORDER_WIDTH = 22, 190
+local ORDER_ROW, ORDER_WIDTH = 22, 200
 local held -- the spot of the buff you're dragging
 
 local function refreshOrder()
@@ -1645,21 +1645,25 @@ local function buildOrderRow(spot)
 end
 
 local function buildOrderPanel()
-    orderPanel = CreateFrame("Frame", "CanteenBuffOrder", window, "TooltipBackdropTemplate")
+    orderPanel = CreateFrame("Frame", "CanteenBuffOrder", window, "ButtonFrameTemplate") -- like the main window
     orderPanel:Hide()
+    ButtonFrameTemplate_HidePortrait(orderPanel)
+    ButtonFrameTemplate_HideButtonBar(orderPanel)
+    ButtonFrameTemplate_HideAttic(orderPanel)
+    orderPanel:SetTitle("Buff order")
     orderPanel:SetSize(ORDER_WIDTH, 156 + (#BONUSES + 1) * ORDER_ROW)
     orderPanel:EnableMouse(true)
     orderPanel:SetScript("OnHide", drop)
-    local title = orderPanel:CreateFontString(nil, "ARTWORK", "GameFontNormal")
-    title:SetPoint("TOPLEFT", 12, -12)
-    title:SetText("Buff order")
-    orderPanel.reason = orderPanel:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
-    orderPanel.reason:SetPoint("TOPLEFT", 12, -62)
-    orderPanel.reason:SetWidth(ORDER_WIDTH - 24)
+    local content = CreateFrame("Frame", nil, orderPanel)
+    content:SetAllPoints()
+    content:SetFrameLevel(orderPanel.Inset:GetFrameLevel() + 5)
+    orderPanel.reason = content:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
+    orderPanel.reason:SetPoint("TOPLEFT", 16, -64)
+    orderPanel.reason:SetWidth(ORDER_WIDTH - 32)
     orderPanel.reason:SetJustifyH("LEFT")
-    orderPanel.dropdown = CreateFrame("DropdownButton", nil, orderPanel, "WowStyle1DropdownTemplate")
-    orderPanel.dropdown:SetPoint("TOPLEFT", 10, -30)
-    orderPanel.dropdown:SetWidth(ORDER_WIDTH - 20)
+    orderPanel.dropdown = CreateFrame("DropdownButton", nil, content, "WowStyle1DropdownTemplate")
+    orderPanel.dropdown:SetPoint("TOPLEFT", 14, -32)
+    orderPanel.dropdown:SetWidth(ORDER_WIDTH - 28)
     orderPanel.dropdown:SetupMenu(function(_, menu)
         local function add(role, name, tip)
             local radio = menu:CreateRadio(name, function() return db.buffRole == role end, function()
@@ -1680,16 +1684,13 @@ local function buildOrderPanel()
         for _, role in ipairs(buffRoles) do add(unpack(role)) end
         if db.buffOrder then add("own", "My own order", "The last order you made by dragging.") end
     end)
-    local close = CreateFrame("Button", nil, orderPanel, "UIPanelCloseButton")
-    close:SetPoint("TOPRIGHT", -2, -2)
-    close:SetScript("OnClick", function() orderPanel:Hide() end)
-    orderPanel.list = CreateFrame("Frame", nil, orderPanel)
-    orderPanel.list:SetPoint("TOPLEFT", 8, -114)
-    orderPanel.list:SetPoint("BOTTOMRIGHT", -8, 42)
+    orderPanel.list = CreateFrame("Frame", nil, content)
+    orderPanel.list:SetPoint("TOPLEFT", 12, -114)
+    orderPanel.list:SetPoint("BOTTOMRIGHT", -12, 42)
     orderPanel.rows = {}
     for spot = 1, #BONUSES + 1 do orderPanel.rows[spot] = buildOrderRow(spot) end
 
-    local reset = CreateFrame("Button", nil, orderPanel, "UIPanelButtonTemplate")
+    local reset = CreateFrame("Button", nil, content, "UIPanelButtonTemplate")
     reset:SetSize(120, 22)
     reset:SetPoint("BOTTOM", 0, 12)
     reset:SetText("Reset to default")
@@ -1716,9 +1717,9 @@ function toggleOrder()
     if orderPanel:IsShown() then return orderPanel:Hide() end
     orderPanel:ClearAllPoints()
     if window:GetRight() + ORDER_WIDTH <= UIParent:GetRight() then
-        orderPanel:SetPoint("TOPLEFT", window, "TOPRIGHT", 2, 0)
+        orderPanel:SetPoint("TOPLEFT", window, "TOPRIGHT", 6, 0)
     else
-        orderPanel:SetPoint("TOPRIGHT", window, "TOPLEFT", -2, 0)
+        orderPanel:SetPoint("TOPRIGHT", window, "TOPLEFT", -6, 0)
     end
     refreshOrder()
     orderPanel:Show()
@@ -1853,7 +1854,8 @@ local function buildHeader(content, section, data)
     local header = CreateFrame("Frame", nil, content)
     header:SetHeight(LINE)
     section.header = header
-    addDivider(header)
+    if content.started then addDivider(header) end -- the first one is right under the title bar
+    content.started = true
     if not data.macro then -- a section without a button
         local title = addText(header, "GameFontNormal", LABEL_X, -12 - LINE / 2, data.title)
         section.info = buildInfo(header, title, data.title, data.tip)
@@ -1932,32 +1934,6 @@ local function buildHeader(content, section, data)
     end
 end
 
--- Every setting, and the banner's spot. What you've carried before isn't a setting, so it's kept. Items you've
--- turned off stay off until you click them.
-local function reset()
-    for _, box in ipairs(window.boxes) do box:ClearFocus() end -- or it would save what's typed in it
-    for setting, value in pairs(DEFAULTS) do db[setting] = value end
-    resetOrder()
-    db.bannerSpot = nil
-    if banner then
-        banner:Hide()
-        banner:ClearAllPoints()
-        banner:SetPoint("TOP", 0, -80)
-    end
-    refreshWindow()
-    queue(0)
-end
-
-StaticPopupDialogs.CANTEEN_RESET = {
-    text = "Reset all of Canteen's settings to their defaults?\n\nYour buttons and keys stay where they are.",
-    button1 = YES,
-    button2 = NO,
-    OnAccept = reset,
-    timeout = 0,
-    whileDead = true,
-    hideOnEscape = true,
-}
-
 local function showTab(id)
     PanelTemplates_SetTab(window, id)
     for i, page in ipairs(window.pages) do page:SetShown(i == id) end
@@ -1974,36 +1950,59 @@ local function buildItems(tab)
         { "Food", "health", "meal" }, { "Water", "mana", "meal" }, { "Healing potions", "health", "potion" }, { "Bandages", "health", "bandage" },
         { "Healthstones", "health", "stone" }, { "Mana potions", "mana", "potion" }, { "Mana gems", "mana", "gem" },
     }
-    -- Where a column's names start, how wide its rows are, and the groups in it.
-    local LISTS = { { LABEL_X, 264, { 1, 5, 3, 4 } }, { 336, 249, { 2, 7, 6 } } }
-    local TOP, GUTTER = -110, 46 -- the number and icon go in the gutter, before the name
+    local SHOWN = { 1, 5, 3, 2, 7, 6, 4 } -- health, mana, then bandages, like the first tab
+    local TOP, NAME_X, WHY_X = -84, 41, 215 -- in a row: the number, the icon, the name, then what it does
     local labels, rows = {}, {}
 
-    local function newText(font, x, y, text)
-        local line = tab:CreateFontString(nil, "ARTWORK", font)
+    -- Scrolls when it's long.
+    local scroll = CreateFrame("ScrollFrame", nil, tab, "ScrollFrameTemplate")
+    scroll:SetPoint("TOPLEFT", 0, TOP)
+    scroll:SetPoint("BOTTOMRIGHT", -34, FOOTER + 21) -- above the bottom row
+    scroll.ScrollBar:SetHideIfUnscrollable(true)
+    local list = CreateFrame("Frame", nil, scroll)
+    list:SetSize(WIDTH - 34, 1)
+    scroll:SetScrollChild(list)
+
+    local function newText(parent, font, x, y, text)
+        local line = parent:CreateFontString(nil, "ARTWORK", font)
         line:SetPoint("TOPLEFT", x, y)
         line:SetText(text)
         return line
     end
-    newText("GameFontHighlightSmall", LABEL_X, -86, "Click anything you don't want used. Click it again to turn it back on.")
-    local empty = newText("GameFontDisable", LABEL_X, TOP - 4, "You aren't carrying anything your buttons can use.")
-    for i, group in ipairs(GROUPS) do labels[i] = newText("GameFontNormalSmall", LABEL_X, TOP, group[1]) end
+    tab.note = newText(tab, "GameFontHighlightSmall", LABEL_X, -62, "This is what's currently in your bags. Click anything you don't want to use.")
+    tab.buffNote = newText(tab, "GameFontNormalSmall", LABEL_X, -78, "")
+    local empty = newText(tab, "GameFontDisable", LABEL_X, 0, "You aren't carrying anything your buttons can use.")
+    empty:SetPoint("TOPLEFT", scroll, "TOPLEFT", LABEL_X, -4)
+    for i, group in ipairs(GROUPS) do labels[i] = newText(list, "GameFontNormalSmall", LABEL_X, 0, group[1]) end
 
-    -- Why buff food isn't being used: a word or two for the row, the whole reason for its tooltip, and whether it's
+    -- Buff food the setting never uses isn't listed, because turning it off here would change nothing. A line under the
+    -- title says so instead.
+    local function ruledOut(item)
+        return item.meal and item.buff and (db.buffFood == "never" or db.buffFood == "unfed" and not item.fed)
+    end
+
+    local function refreshNote(maxMana)
+        local any = false
+        for _, item in ipairs(plan.bag) do
+            any = any or ruledOut(item) and (item.health > 0 or maxMana > 0 and item.mana > 0)
+        end
+        tab.buffNote:SetText(any and (db.buffFood == "unfed" and "Other buff food" or "Buff food") .. " is disabled and won't appear here." or "")
+        scroll:SetPoint("TOPLEFT", 0, any and TOP - 16 or TOP) -- below the second line, if there is one
+    end
+
+    -- Why other buff food isn't being used: a word or two for the row, the whole reason for its tooltip, and whether it's
     -- because its buffs are under Don't Eat in the buff order.
     local function whySaved(item)
-        if db.buffFood ~= "unfed" then return "saved", "Saved, because \"Eat buff food\" is set to Never." end
-        if not item.fed then return "saved", "Saved, because its bonus isn't the Well Fed buff." end
         local wanted, names = true, {}
         for _, key in ipairs(buffOrder) do
             if key == NEVER then
                 wanted = false
             elseif item.bonus[key] then
-                if wanted then return "saved", "Saved for when you aren't Well Fed." end
+                if wanted then return "already Well Fed", "Not used right now, because you're Well Fed." end
                 names[#names + 1] = BONUS[key].name
             end
         end
-        if #names == 0 then return "saved", "Saved for when you aren't Well Fed." end
+        if #names == 0 then return "already Well Fed", "Not used right now, because you're Well Fed." end
         return (#names == 1 and names[1] or "buffs") .. " off", ("Skipped, because %s %s under Don't Eat in your buff order."):format(table.concat(names, " and "), #names == 1 and "is" or "are"), true
     end
 
@@ -2031,26 +2030,30 @@ local function buildItems(tab)
         end
         refreshWindow()
         if self:IsShown() then showTip(self) else hideTip() end
+        byYou = true
         queue(0)
     end
 
     local function newRow()
-        local row = CreateFrame("Button", nil, tab)
-        row:SetHeight(LINE)
+        local row = CreateFrame("Button", nil, list)
+        row:SetSize(450, LINE)
         row:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
         row.number = row:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
-        row.number:SetPoint("RIGHT", row, "LEFT", 21, 0)
+        row.number:SetPoint("LEFT", 0, 0) -- right under the heading
         row.cross = row:CreateTexture(nil, "ARTWORK")
         row.cross:SetSize(14, 14)
-        row.cross:SetPoint("RIGHT", row, "LEFT", 21, 0)
+        row.cross:SetPoint("LEFT", 0, 0)
         row.cross:SetTexture("Interface\\RaidFrame\\ReadyCheck-NotReady")
         row.icon = row:CreateTexture(nil, "ARTWORK")
         row.icon:SetSize(16, 16)
-        row.icon:SetPoint("LEFT", 25, 0)
+        row.icon:SetPoint("LEFT", 20, 0)
         row.why = row:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
-        row.why:SetPoint("RIGHT", -4, 0)
+        row.why:SetPoint("LEFT", WHY_X, 0)
+        row.why:SetPoint("RIGHT")
+        row.why:SetJustifyH("LEFT")
+        row.why:SetWordWrap(false)
         row.name = row:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
-        row.name:SetPoint("LEFT", GUTTER, 0)
+        row.name:SetPoint("LEFT", NAME_X, 0)
         row.name:SetPoint("RIGHT", row.why, "LEFT", -6, 0)
         row.name:SetJustifyH("LEFT")
         row.name:SetWordWrap(false)
@@ -2060,7 +2063,7 @@ local function buildItems(tab)
         return row
     end
 
-    -- A group's rows: in the order they get used, then buff food that's being saved, then ones you aren't carrying.
+    -- A group's rows: in the order they get used, then buff food that's waiting, then ones you aren't carrying.
     local function entriesFor(i, here, maxHealth, maxMana)
         local field, kind = GROUPS[i][2], GROUPS[i][3]
         local entries, placed, number = {}, {}, 0
@@ -2068,14 +2071,14 @@ local function buildItems(tab)
             local off = db.skipped[item.id] ~= nil
             if used and not off then number = number + 1 end
             placed[item.id] = true
-            local why, reason, buffOff = reasonFor(item, field), nil, nil
+            local why, reason, buffOff = reasonFor(item, field, used and not off and GOLD or nil), nil, nil
             if not used and not off then why, reason, buffOff = whySaved(item) end
             entries[#entries + 1] = { id = item.id, group = i, icon = item.icon, name = item.name, why = why, off = off or buffOff or false,
                 count = item.count, number = used and not off and number or nil, reason = reason, buffOff = buffOff }
         end
         for _, item in ipairs(inPriority(plan.bag, field, kind, kind == "potion" and (field == "health" and maxHealth or maxMana) or nil)) do add(item, true) end
         for _, item in ipairs(plan.bag) do
-            if item[kind] and item[field] > 0 and not placed[item.id] then add(item, false) end
+            if item[kind] and item[field] > 0 and not placed[item.id] and not ruledOut(item) then add(item, false) end
         end
         local gone = {}
         for id, off in pairs(db.skipped) do
@@ -2088,47 +2091,42 @@ local function buildItems(tab)
         return entries
     end
 
-    -- Returns how tall the window has to be.
     function tab.refresh()
-        local here, used, lowest = {}, 0, TOP
         local maxHealth, maxMana = maxHealthAndMana()
+        refreshNote(maxMana)
+        local here, used, y = {}, 0, 0
         for _, item in ipairs(plan.bag) do here[item.id] = true end
-        for _, list in ipairs(LISTS) do
-            local x, y = list[1], TOP
-            for _, i in ipairs(list[3]) do
-                local mine = (GROUPS[i][2] ~= "mana" or maxMana > 0) and (GROUPS[i][3] ~= "gem" or IS_MAGE)
-                local entries = mine and entriesFor(i, here, maxHealth, maxMana) or {}
-                labels[i]:SetShown(#entries > 0)
-                if #entries > 0 then
-                    labels[i]:SetPoint("TOPLEFT", x, y - 4)
+        for _, i in ipairs(SHOWN) do
+            local mine = (GROUPS[i][2] ~= "mana" or maxMana > 0) and (GROUPS[i][3] ~= "gem" or IS_MAGE)
+            local entries = mine and entriesFor(i, here, maxHealth, maxMana) or {}
+            labels[i]:SetShown(#entries > 0)
+            if #entries > 0 then
+                labels[i]:SetPoint("TOPLEFT", LABEL_X, y - 4)
+                y = y - LINE
+                for _, entry in ipairs(entries) do
+                    used = used + 1
+                    local row = rows[used] or newRow()
+                    rows[used], row.entry = row, entry
+                    row:SetPoint("TOPLEFT", LABEL_X, y)
+                    local font = entry.number and "GameFontHighlightSmall" or "GameFontDisableSmall"
+                    row.name:SetFontObject(font)
+                    row.why:SetFontObject(font)
+                    row.number:SetText(entry.number and entry.number .. "." or "")
+                    row.cross:SetShown(entry.off)
+                    row.icon:SetTexture(entry.icon)
+                    row.icon:SetDesaturated(entry.off)
+                    row.name:SetText(entry.count and not InCombatLockdown() and ("%s (%d)"):format(entry.name, entry.count) or entry.name)
+                    row.why:SetText(entry.why)
+                    row:Show()
                     y = y - LINE
-                    for _, entry in ipairs(entries) do
-                        used = used + 1
-                        local row = rows[used] or newRow()
-                        rows[used], row.entry = row, entry
-                        row:SetPoint("TOPLEFT", x - GUTTER, y)
-                        row:SetWidth(list[2])
-                        local font = entry.number and "GameFontHighlightSmall" or "GameFontDisableSmall"
-                        row.name:SetFontObject(font)
-                        row.why:SetFontObject(font)
-                        row.number:SetText(entry.number and entry.number .. "." or "")
-                        row.cross:SetShown(entry.off)
-                        row.icon:SetTexture(entry.icon)
-                        row.icon:SetDesaturated(entry.off)
-                        row.name:SetText(entry.count and not InCombatLockdown() and ("%s (%d)"):format(entry.name, entry.count) or entry.name)
-                        row.why:SetText(entry.why)
-                        row:Show()
-                        y = y - LINE
-                    end
-                    y = y - 8
-                    lowest = math.min(lowest, y)
                 end
+                y = y - 8
             end
         end
         for i = used + 1, #rows do rows[i]:Hide() end
         empty:SetShown(used == 0)
+        list:SetHeight(math.max(1, -y))
         tab.rows = rows
-        return math.max(HEIGHT, 12 - lowest)
     end
 end
 -- The game's own tabs, under the window.
@@ -2182,9 +2180,21 @@ local function buildWindow()
     local content = CreateFrame("Frame", nil, window)
     content:SetAllPoints()
     content:SetFrameLevel(window.Inset:GetFrameLevel() + 5)
+    window.sections, window.boxes, window.pages = {}, {}, {}
+    for id = 1, #TABS do
+        window.pages[id] = CreateFrame("Frame", nil, content)
+        window.pages[id]:SetAllPoints()
+    end
+
+    -- Along the bottom, on every tab.
+    local divider = content:CreateTexture(nil, "ARTWORK")
+    divider:SetColorTexture(1, 1, 1, 0.12)
+    divider:SetPoint("BOTTOMLEFT", ICON_X, FOOTER + 15)
+    divider:SetPoint("BOTTOMRIGHT", -ICON_X, FOOTER + 15)
+    divider:SetHeight(1)
     window.fewer = CreateFrame("CheckButton", nil, content, "UICheckButtonTemplate")
     window.fewer:SetSize(24, 24)
-    window.fewer:SetPoint("LEFT", content, "TOPLEFT", ICON_X - 4, -26 - LINE / 2)
+    window.fewer:SetPoint("LEFT", content, "BOTTOMLEFT", ICON_X - 4, FOOTER)
     local label = window.fewer:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
     label:SetPoint("LEFT", window.fewer, "RIGHT", -1, 0)
     label:SetText("I know how this works, show fewer tooltips")
@@ -2197,18 +2207,6 @@ local function buildWindow()
     addTip(window.fewer, "Fewer tooltips", "Hides the ones that explain how things work, and the (i) icons. "
         .. "You can still point at your food, water and other items to see their order.")
 
-    window.reset = CreateFrame("Button", nil, content, "UIPanelButtonTemplate")
-    window.reset:SetSize(SIDE_WIDTH, 22)
-    window.reset:SetPoint("LEFT", content, "TOPLEFT", SIDE_X, -26 - LINE / 2)
-    window.reset:SetText("Reset to defaults")
-    window.reset:SetScript("OnClick", function() StaticPopup_Show("CANTEEN_RESET") end)
-    addTip(window.reset, "Reset to defaults", "Puts every setting back to how it started, and the banner back in its first spot. Your buttons and keys stay where they are, and items you've turned off stay off.")
-
-    window.sections, window.boxes, window.pages = {}, {}, {}
-    for id = 1, #TABS do
-        window.pages[id] = CreateFrame("Frame", nil, content)
-        window.pages[id]:SetAllPoints()
-    end
     for i, data in ipairs(SECTIONS) do
         local page = window.pages[data.tab]
         local section = { macro = data.macro, tab = data.tab, settings = {} }
@@ -2232,6 +2230,33 @@ end
 function openRestocking()
     if not window or not window:IsShown() then toggleWindow() end
     if window then showTab(2) end
+end
+
+-- A page under Options > AddOns, for people who look there first. The settings stay in Canteen's own window.
+local function addToOptions()
+    local page = CreateFrame("Frame")
+    page:Hide()
+    local logo = page:CreateTexture(nil, "ARTWORK")
+    logo:SetSize(32, 32)
+    logo:SetPoint("TOPLEFT", 16, -16)
+    logo:SetTexture(LOGO)
+    local title = page:CreateFontString(nil, "ARTWORK", "GameFontNormalLarge")
+    title:SetPoint("LEFT", logo, "RIGHT", 8, 0)
+    title:SetText("Canteen")
+    local text = page:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+    text:SetPoint("TOPLEFT", logo, "BOTTOMLEFT", 0, -10)
+    text:SetText("Your buttons and settings are in Canteen's own window. You can also type /canteen.")
+    local open = CreateFrame("Button", nil, page, "UIPanelButtonTemplate")
+    open:SetSize(130, 22)
+    open:SetPoint("TOPLEFT", text, "BOTTOMLEFT", 0, -12)
+    open:SetText("Open Canteen")
+    open:SetScript("OnClick", function()
+        if not window or not window:IsShown() then toggleWindow() end
+        if InCombatLockdown() then return say("it's open behind Options, which can't be closed for you in combat.") end
+        SettingsPanel:Close(true) -- true: don't go on to the Game Menu
+    end)
+    local name = ("Canteen |T%s:16|t"):format(LOGO) -- the logo goes last, because the list is sorted by this
+    Settings.RegisterAddOnCategory((Settings.RegisterCanvasLayoutCategory(page, name)))
 end
 
 SLASH_CANTEEN1 = "/canteen"
@@ -2279,11 +2304,12 @@ function handlers.PLAYER_LOGIN()
     if AddonCompartmentFrame and AddonCompartmentFrame.RegisterAddon then
         AddonCompartmentFrame:RegisterAddon({
             text = "Canteen",
-            icon = "Interface\\AddOns\\Canteen\\Logo.tga",
+            icon = LOGO,
             notCheckable = true,
             func = toggleWindow,
         })
     end
+    addToOptions()
     queue(2)
 end
 
