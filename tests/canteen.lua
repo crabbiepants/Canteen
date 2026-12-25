@@ -52,11 +52,13 @@ local needs, level = {}, 38
 local textless, textAsked = {}, {} -- items whose Use: text hasn't loaded
 C_Spell = { GetSpellTexture = function(id) return "icon" .. id end, IsSpellDataCached = function(s) return not textless[s / 10] end, RequestLoadSpellData = function(s) textAsked[s] = (textAsked[s] or 0) + 1 end }
 function UnitLevel() return level end
+local uncached, itemAsked = {}, {} -- items whose full data isn't cached yet, even if their name is
 C_Item = {
     GetItemInfo = function(id) return ITEMS[id][1], "", 1, 1, needs[id] end,
     GetItemInfoInstant = function(id) return id, "", "", "", 1, ITEMS[id][2], ITEMS[id][3] end,
     GetItemNameByID = function(id) if not unloaded[id] then return ITEMS[id][1] end end,
-    RequestLoadItemDataByID = function() end,
+    IsItemDataCachedByID = function(id) return not unloaded[id] and not uncached[id] end,
+    RequestLoadItemDataByID = function(id) itemAsked[id] = (itemAsked[id] or 0) + 1 end,
     GetItemSpell = function(id) if ITEMS[id][4] then return "Use", id * 10 end end,
     GetItemCooldown = function(id) local c = cooldowns[id] if c then return c[1], c[2], 1 end return 0, 0, 1 end,
 }
@@ -294,6 +296,63 @@ do local real, reads = C_TooltipInfo.GetBagItem, 0 -- descriptions are read once
 end
 unloaded[4594] = true fire("PLAYER_LEVEL_UP") bags(4594) want("Health", "#showtooltip", "not loaded")
 unloaded[4594] = nil fire("ITEM_DATA_LOAD_RESULT", 4594, true) pass(1) want("Health", TIP .. "/use [nocombat] item:4594", "loaded")
+do -- Jungle Stew-style late data: name ready before item/spell/tooltip data finishes loading
+    ITEMS[12212] = { "Jungle Stew", 0, 5, "Use: Restores 290 health over 30 sec.  " .. MEAL .. "eating. If you spend at least 10 sec eating, you will become well fed and gain 15 Agility for 15 min. Additionally, experience gained from kills is increased by 5%." }
+    local was = CanteenDB.buffFood CanteenDB.buffFood = "always"
+    local realTip = C_TooltipInfo.GetBagItem
+
+    -- Item name already known, but full item data isn't cached yet.
+    local reads = 0
+    C_TooltipInfo.GetBagItem = function(...) reads = reads + 1 return realTip(...) end
+    uncached[12212], itemAsked[12212] = true, 0
+    fire("PLAYER_ENTERING_WORLD") bags(12212)
+    check(itemAsked[12212] == 1 and reads == 0, "waits for full item data before reading tooltip")
+    want("Health", "#showtooltip", "not cached as food yet")
+    fire("ITEM_DATA_LOAD_RESULT", 12212, false) pass(1)
+    check(itemAsked[12212] == 1 and reads == 0, "failed item load doesn't loop")
+    uncached[12212] = nil fire("BAG_UPDATE_DELAYED") pass(1)
+    want("Health", TIP .. "/use [nocombat] item:12212", "reads Jungle Stew once item data is cached")
+
+    -- Spell data not cached yet, and a failed spell load doesn't poison the cache with false.
+    textless[12212], textAsked[122120] = true, 0
+    fire("PLAYER_ENTERING_WORLD") bags(12212)
+    check(textAsked[122120] == 1, "requests spell data for Use: text")
+    want("Health", "#showtooltip", "waits for spell data")
+    fire("SPELL_DATA_LOAD_RESULT", 122120, false) pass(1)
+    check(textAsked[122120] == 1, "failed spell load doesn't loop")
+    want("Health", "#showtooltip", "failed spell load doesn't read empty tooltip")
+    bags(12212) check(textAsked[122120] == 2, "failed spell load can retry later")
+    textless[12212] = nil fire("SPELL_DATA_LOAD_RESULT", 122120, true) pass(1)
+    want("Health", TIP .. "/use [nocombat] item:12212", "reads Jungle Stew once spell data loads")
+
+    -- Tooltip briefly missing its Use: line even after item and spell report cached.
+    local calls = 0
+    C_TooltipInfo.GetBagItem = function(b, s)
+        calls = calls + 1
+        local t = realTip(b, s)
+        if calls == 1 then return { lines = { t.lines[1] } } end
+        return t
+    end
+    fire("PLAYER_ENTERING_WORLD") bags(12212)
+    check(calls >= 2, "retries tooltip missing Use: line: " .. calls)
+    want("Health", TIP .. "/use [nocombat] item:12212", "recovers without a reload")
+
+    -- An item with a spell that genuinely never gets a Use: line stops retrying and caches false.
+    ITEMS[9112], calls = { "No Use Gadget", 0, 8, "Equip: Something." }, 0
+    C_TooltipInfo.GetBagItem = function(b, s)
+        calls = calls + 1
+        return { lines = { { leftText = ITEMS[9112][1], leftColor = WHITE } } }
+    end
+    fire("PLAYER_ENTERING_WORLD") bags(9112) pass(2)
+    check(calls == 3, "tries once plus two retries, then stops: " .. calls)
+    calls = 0 fire("BAG_UPDATE_DELAYED") pass(1)
+    check(calls == 0, "cached as false after retries")
+
+    C_TooltipInfo.GetBagItem = realTip
+    CanteenDB.buffFood = was
+    ITEMS[12212], ITEMS[9112], uncached[12212], textless[12212] = nil, nil, nil, nil
+    fire("PLAYER_ENTERING_WORLD")
+end
 
 -- Window: every control, by its label.
 bags(1710, 929, 3827, 1708, 4594, 3729, 5512, 8544)

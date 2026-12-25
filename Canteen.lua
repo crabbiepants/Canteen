@@ -319,7 +319,7 @@ local function readItem(lines, classID, subclassID, maxHealth, maxMana)
         if fed or text:find("also increase", 1, true) or text:find("also restore", 1, true) then buff = true end
         if not use then use = text:match("^%s*use: (.+)") end
     end
-    if not use then return nil end
+    if not use then return nil, true end
 
     local item = { conjured = conjured, usable = usable, buff = buff, fed = fed, bonus = bonus, bonusText = bonusText, only = only }
     -- The game files a few potions and bandages under "Other", so their names count too.
@@ -350,6 +350,7 @@ end
 local known = {}     -- what each item does, so descriptions are only read once
 local waiting = {}   -- items the game hasn't loaded yet
 local textReady = {} -- by spell: false while the game loads an item's "Use:" text, which can come after its name
+local tries = {}     -- how many times an item with a spell was re-checked after its tooltip lacked a "Use:" line
 
 -- Battleground supplies say where they work, like "Usable only inside Warsong Gulch".
 local function allowedHere(item)
@@ -363,6 +364,8 @@ local function maxHealthAndMana()
     return plainNumber(UnitHealthMax("player")) or 0, plainNumber(UnitPowerMax("player", 0)) or 0
 end
 
+local queue
+
 -- What an item does: false if it's nothing for these buttons, nil if the game hasn't loaded it yet.
 local function describe(id, getTooltip, ...)
     if known[id] ~= nil then return known[id] end
@@ -370,6 +373,13 @@ local function describe(id, getTooltip, ...)
     if classID ~= 0 and classID ~= 7 and classID ~= 15 then
         known[id] = false
         return false
+    end
+    if not C_Item.IsItemDataCachedByID(id) then
+        if not waiting[id] then
+            waiting[id] = true
+            C_Item.RequestLoadItemDataByID(id)
+        end
+        return nil
     end
     local name = C_Item.GetItemNameByID(id)
     local spell = name and select(2, C_Item.GetItemSpell(id))
@@ -382,7 +392,14 @@ local function describe(id, getTooltip, ...)
     end
     local tooltip = name and getTooltip(...)
     if tooltip and tooltip.lines then
-        known[id] = readItem(tooltip.lines, classID, subclassID, maxHealthAndMana()) or false
+        local parsed, noUse = readItem(tooltip.lines, classID, subclassID, maxHealthAndMana())
+        -- A spell's "Use:" text can still lag behind IsItemDataCachedByID/IsSpellDataCached, so re-check briefly before caching false.
+        if not parsed and noUse and spell and (tries[id] or 0) < 2 then
+            tries[id] = (tries[id] or 0) + 1
+            queue()
+            return nil
+        end
+        known[id] = parsed or false
         if known[id] then known[id].id, known[id].name = id, name end
     elseif not waiting[id] then
         waiting[id] = true
@@ -425,8 +442,6 @@ end
 -- Choosing -------------------------------------------------------------------------------------
 
 local fed = true -- whether you're Well Fed, for the setting that needs to know
-
-local queue
 
 -- In its last 30 seconds the buff counts as gone, so there's time to eat again.
 local isWellFed
@@ -2357,17 +2372,17 @@ do -- the button can move, or its page can turn when you change form
 end
 handlers.UPDATE_BINDINGS = showKeys
 
-function handlers.ITEM_DATA_LOAD_RESULT(id)
+function handlers.ITEM_DATA_LOAD_RESULT(id, success)
     if waiting[id] then
         waiting[id] = nil
-        queue()
+        if success then queue() end
     end
 end
 
-function handlers.SPELL_DATA_LOAD_RESULT(spell)
+function handlers.SPELL_DATA_LOAD_RESULT(spell, success)
     if textReady[spell] == false then
-        textReady[spell] = true
-        queue()
+        textReady[spell] = success and true or nil
+        if success then queue() end
     end
 end
 
@@ -2393,7 +2408,7 @@ handlers.ACTIVE_COMBAT_CONFIG_CHANGED = handlers.TRAIT_CONFIG_UPDATED
 handlers.ACTIVE_TALENT_GROUP_CHANGED = handlers.TRAIT_CONFIG_UPDATED
 
 function handlers.PLAYER_ENTERING_WORLD()
-    known = {}
+    known, tries = {}, {}
     handlers.TRAIT_CONFIG_UPDATED() -- they may not have been ready when you logged in
     queue()
 end
