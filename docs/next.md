@@ -4,8 +4,8 @@ Last updated December 24, 2026. Keep this current: when something here is done o
 
 ## Where things stand
 
-- **1.0** is on CurseForge as an unlisted beta. It was still waiting for review when last checked, so look before you count on it.
-- **1.1** is on `main` and tested, but not released. `Canteen.toc` still says 1.0. The draft notes are in `CHANGELOG.md`.
+- **1.0** is approved on CurseForge as an unlisted beta.
+- **1.1** is ready to release (`Canteen.toc` says 1.1, notes are in `CHANGELOG.md`).
 - **The CurseForge page** is waiting for 1.1. The new text is in [curseforge-page.md](curseforge-page.md).
 - **The upload to CurseForge has never run for real.** The practice run passed, but it doesn't use the token. See [releasing.md](releasing.md).
 
@@ -20,6 +20,7 @@ Last updated December 24, 2026. Keep this current: when something here is done o
 
 The tests pass for these, but nobody has looked:
 
+- Cold login with buff food like Jungle Stew already in your bags, confirming it appears without `/reload`
 - The gold "Buff food is disabled" line in Don't Use, with Eat buff food on "Never"
 - The order tooltip on "Best food" in the window
 - Canteen's page in Options > AddOns
