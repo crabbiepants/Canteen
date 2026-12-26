@@ -42,7 +42,7 @@ To free up bag space, a small stack of food or water (5 or fewer) within 15% of 
 
 ### Buff food
 
-Canteen leaves buff food alone until you say otherwise. Set **Eat buff food** to **When I'm not Well Fed**, and it eats that first, then goes back to plain food once you have the buff. The button shines when buff food is next.
+Canteen leaves buff food alone until you say otherwise. Set **Eat buff food** to **When I'm not Well Fed**, and it eats that first, then goes back to plain food once you have the buff. The button shines when buff food is next, including the buff's last 30 seconds so you can refresh it before it drops.
 
 On the left, buff food is next. On the right, you're Well Fed and it's back to plain food:
 
@@ -54,13 +54,13 @@ The buff order starts with what suits your class and talents. Pick another role,
 
 ### Don't Use
 
-Saving something? Click it on the **Don't Use** tab, and your buttons leave it alone until you click it again.
+Saving something? Click it on the **Don't Use** tab, and your buttons leave it alone (even if you run out and pick up more later) until you click it again.
 
 ![](../images/dont-use.png)
 
 ## Running low
 
-There's an optional low supplies banner for when you're running short. It's off until you turn it on. In town, it lists what to restock. Anywhere else, it shows once when you're under half of what you like to carry, and never in combat.
+There's an optional low supplies banner for when you're running short. It's off until you turn it on. In town, it lists what to restock. Anywhere else, it shows once when you're under half of what you like to carry, and never in combat. Click bandages on it to open First Aid.
 
 ![](../images/restock.png)
 
@@ -74,6 +74,7 @@ I like simple addons that do one thing and do it well. A lot of the ones I tried
 - The game doesn't let macros change in combat. If something runs out mid-fight, the button moves on when the fight ends.
 - Use your healthstone or mana gem from the Canteen button. Using it from a separate button won't move Canteen on to your potion during that fight. If you'd rather keep a separate button, turn it off on the **Don't Use** tab.
 - The buttons are three normal macros, so Canteen needs three free spots in your general macros.
+- It uses the game's own windows, fonts and buttons. There are no extra libraries to install.
 - This is a beta, and I play a druid. If you play a mage, congratulations, you're testing the mana gems.
 - If something's off, leave a comment with your class, level and what you pressed. "It's broken" is harder to fix.
 - Open source under the MIT license.

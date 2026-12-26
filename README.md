@@ -73,7 +73,7 @@ To free up bag space, a small stack of food or water (5 or fewer) within 15% of 
 
 ### Buff food
 
-Canteen leaves buff food alone until you say otherwise. Set **Eat buff food** to **When I'm not Well Fed**, and it eats that first, then goes back to plain food once you have the buff. The button shines when buff food is next.
+Canteen leaves buff food alone until you say otherwise. Set **Eat buff food** to **When I'm not Well Fed**, and it eats that first, then goes back to plain food once you have the buff. The button shines when buff food is next, including the buff's last 30 seconds so you can refresh it before it drops.
 
 <table align="center">
   <tr>
@@ -94,7 +94,7 @@ The buff order starts with what suits your class and talents. Pick another role,
 
 ### Don't Use
 
-Saving something? Click it on the **Don't Use** tab, and your buttons leave it alone until you click it again.
+Saving something? Click it on the **Don't Use** tab, and your buttons leave it alone (even if you run out and pick up more later) until you click it again.
 
 <p align="center">
   <img src="images/dont-use.png" alt="The Don't Use tab, listing everything your buttons can use, with some items crossed out" width="600">
@@ -102,7 +102,7 @@ Saving something? Click it on the **Don't Use** tab, and your buttons leave it a
 
 ## Running low
 
-There's an optional low supplies banner for when you're running short. It's off until you turn it on. In town, it lists what to restock. Anywhere else, it shows once when you're under half of what you like to carry, and never in combat.
+There's an optional low supplies banner for when you're running short. It's off until you turn it on. In town, it lists what to restock. Anywhere else, it shows once when you're under half of what you like to carry, and never in combat. Click bandages on it to open First Aid.
 
 <p align="center">
   <img src="images/restock.png" alt="The Restocking tab, with the Low on supplies banner beside it" width="720">
