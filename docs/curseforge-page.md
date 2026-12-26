@@ -1,18 +1,10 @@
-<!-- The text for Canteen's CurseForge page, live for 1.1. It's the readme without the GitHub parts, so change both together. How to put it up is in releasing.md. -->
+<!-- The text for Canteen's CurseForge page, live for 1.2. It's the readme without the GitHub parts, so change both together. How to put it up is in releasing.md. -->
 
 **Need health? Hit one button. Need mana? Hit the other.** You don't have to think about it.
 
-In a fight or out of one, Canteen has already picked the best thing in your bags. When you find something better or run out, the buttons keep up on their own. There's a third one for bandages.
+Canteen keeps three auto-updating macros pointed at the best consumables in your bags: food, water, potions, healthstones, mana gems and bandages. Whether you need to eat, drink or heal in combat, they switch automatically when you find something better or run out.
 
 ![](../images/window.png)
-
-## Setup
-
-1. Log in. The Canteen window opens by itself the first time. After that, type `/canteen`.
-2. Drag the three icons onto your action bars.
-3. Want keys for them? Click the key button beside an icon, point at the glowing button on your bar and press the key.
-
-That's all you need to know. The rest is here if you're curious, or picky about your food.
 
 ## The buttons
 
@@ -32,13 +24,21 @@ Point at a button on your bar. The tooltip lists what it will use, in order, fro
 
 ![](../images/tooltip.png)
 
+## Setup
+
+1. Log in. The Canteen window opens by itself the first time. After that, type `/canteen`.
+2. Drag the three icons onto your action bars.
+3. Want a keybind? Click the key button beside an icon, point at the glowing button on your bar and press the key.
+
+That's all you need to know. The rest is here if you're curious, or picky about your food.
+
 ## How it picks
 
 1. In a battleground, that battleground's food and water go first, since they're useless anywhere else.
-2. Conjured food and water go next, because they're free.
+2. Conjured food and water (like mage food and mage water) go next, because they're free.
 3. After that, it's whatever restores the most.
 
-Potions that restore more than your full health or mana go last, so they aren't wasted. If your healthstone is on cooldown when a fight starts, your potion goes first. Anything you can't use yet is skipped.
+To free up bag space, a small stack of food or water (5 or fewer) within 15% of the best in the same tier goes first. Potions that restore more than your full health or mana go last, so they aren't wasted. If your healthstone is on cooldown when a fight starts, your potion goes first. Anything you can't use yet is skipped.
 
 ### Buff food
 
@@ -60,13 +60,13 @@ Saving something? Click it on the **Don't Use** tab, and your buttons leave it a
 
 ## Running low
 
-There's an optional banner for when you're short on supplies. It's off until you turn it on. In town, it lists what to restock. Anywhere else, it shows once when you're under half of what you like to carry, and never in combat.
+There's an optional low supplies banner for when you're running short. It's off until you turn it on. In town, it lists what to restock. Anywhere else, it shows once when you're under half of what you like to carry, and never in combat.
 
 ![](../images/restock.png)
 
 ## Why I made it
 
-I like simple addons that do one thing and do it well. I wanted this one to be easy to use, look like it came with the game, and not be bloated with yet another "Sell junk" feature.
+I like simple addons that do one thing and do it well. A lot of the ones I tried were either a bit confusing to set up or didn't quite do what I wanted, so I built a straightforward one that looks like it came with the game.
 
 ## Good to know
 

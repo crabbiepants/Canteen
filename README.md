@@ -18,7 +18,7 @@
 
 **Need health? Hit one button. Need mana? Hit the other.** You don't have to think about it.
 
-In a fight or out of one, Canteen has already picked the best thing in your bags. When you find something better or run out, the buttons keep up on their own. There's a third one for bandages.
+Canteen keeps three auto-updating macros pointed at the best consumables in your bags: food, water, potions, healthstones, mana gems and bandages. Whether you need to eat, drink or heal in combat, they switch automatically when you find something better or run out.
 
 <p align="center">
   <img src="images/window.png" alt="The Canteen window, with buttons for health, mana and bandages" width="600">
@@ -29,14 +29,6 @@ In a fight or out of one, Canteen has already picked the best thing in your bags
 Get it from [CurseForge](https://www.curseforge.com/wow/addons/canteen).
 
 To install it by hand, put `Canteen.lua`, `Canteen.toc` and `Logo.tga` in `World of Warcraft\_forever_\Interface\AddOns\Canteen`, then restart the game.
-
-## Setup
-
-1. Log in. The Canteen window opens by itself the first time. After that, type `/canteen`.
-2. Drag the three icons onto your action bars.
-3. Want keys for them? Click the key button beside an icon, point at the glowing button on your bar and press the key.
-
-That's all you need to know. The rest is here if you're curious, or picky about your food.
 
 ## The buttons
 
@@ -63,13 +55,21 @@ Point at a button on your bar. The tooltip lists what it will use, in order, fro
   <img src="images/tooltip.png" alt="The Mana button's tooltip, listing your drinks in order and the mana potion for combat" width="480">
 </p>
 
+## Setup
+
+1. Log in. The Canteen window opens by itself the first time. After that, type `/canteen`.
+2. Drag the three icons onto your action bars.
+3. Want a keybind? Click the key button beside an icon, point at the glowing button on your bar and press the key.
+
+That's all you need to know. The rest is here if you're curious, or picky about your food.
+
 ## How it picks
 
 1. In a battleground, that battleground's food and water go first, since they're useless anywhere else.
-2. Conjured food and water go next, because they're free.
+2. Conjured food and water (like mage food and mage water) go next, because they're free.
 3. After that, it's whatever restores the most.
 
-Potions that restore more than your full health or mana go last, so they aren't wasted. If your healthstone is on cooldown when a fight starts, your potion goes first. Anything you can't use yet is skipped.
+To free up bag space, a small stack of food or water (5 or fewer) within 15% of the best in the same tier goes first. Potions that restore more than your full health or mana go last, so they aren't wasted. If your healthstone is on cooldown when a fight starts, your potion goes first. Anything you can't use yet is skipped.
 
 ### Buff food
 
@@ -102,11 +102,15 @@ Saving something? Click it on the **Don't Use** tab, and your buttons leave it a
 
 ## Running low
 
-There's an optional banner for when you're short on supplies. It's off until you turn it on. In town, it lists what to restock. Anywhere else, it shows once when you're under half of what you like to carry, and never in combat.
+There's an optional low supplies banner for when you're running short. It's off until you turn it on. In town, it lists what to restock. Anywhere else, it shows once when you're under half of what you like to carry, and never in combat.
 
 <p align="center">
   <img src="images/restock.png" alt="The Restocking tab, with the Low on supplies banner beside it" width="720">
 </p>
+
+## Why I made it
+
+I like simple addons that do one thing and do it well. A lot of the ones I tried were either a bit confusing to set up or didn't quite do what I wanted, so I built a straightforward one that looks like it came with the game.
 
 ## Good to know
 
@@ -114,6 +118,7 @@ There's an optional banner for when you're short on supplies. It's off until you
 - The game doesn't let macros change in combat. If something runs out mid-fight, the button moves on when the fight ends.
 - Use your healthstone or mana gem from the Canteen button. Using it from a separate button won't move Canteen on to your potion during that fight. If you'd rather keep a separate button, turn it off on the **Don't Use** tab.
 - The buttons are three normal macros, so Canteen needs three free spots in your general macros.
+- This is a beta, and I play a druid. If you play a mage, congratulations, you're testing the mana gems.
 - It uses the game's own windows, fonts and buttons. There are no extra libraries to install.
 
 ## Something's off?
