@@ -495,6 +495,8 @@ end
 -- bandages the strongest matters more, so there they only win a tie. Outside, they never get this far.
 local function onlyHere(item) return item.only ~= nil end
 
+local SMALL_STACK, NEAR = 5, 85 -- finish a small stack of food or water if it's within 15% of the best
+
 -- full: your max health or mana, for potions. One that restores more than that is only used if nothing
 -- smaller is there. How much you're missing can't count, because macros are locked once a fight starts.
 local function best(items, field, kind, full)
@@ -524,7 +526,21 @@ local function best(items, field, kind, full)
             if wins then pick = item end
         end
     end
-    return pick
+    if not pick or kind ~= "meal" or pick.count <= SMALL_STACK then return pick end
+    -- Within the same tier (buff, battleground, conjured), finish a small stack that's nearly as good to free a bag slot.
+    local bestAmount, small = pick[field], nil
+    for _, item in ipairs(items) do
+        if item.meal and item[field] * 100 >= bestAmount * NEAR and item.count <= SMALL_STACK and not saved(item)
+            and buffWins(item, pick) == nil and onlyHere(item) == onlyHere(pick) and item.conjured == pick.conjured then
+            if not small
+                or item.count < small.count
+                or item.count == small.count and item[field] > small[field]
+                or item.count == small.count and item[field] == small[field] and item.id < small.id then
+                small = item
+            end
+        end
+    end
+    return small or pick
 end
 
 -- Everything of a kind in the order the button uses it, moving on as each one runs out.
@@ -1108,13 +1124,15 @@ local function mealOrder(kind)
     return there and "battleground " .. kind .. " goes first, then conjured" or "conjured goes first"
 end
 
+local SMALL_NOTE = " A small stack (5 or fewer) within 15% of the best goes first, to free a bag slot."
+
 local function healthOrder()
-    return "Food: " .. (db.buffFood == "unfed" and "until you're Well Fed, food that gives you that buff goes first, by your buff order. After that, " or "") .. mealOrder("food") .. ", then whatever restores the most health."
+    return "Food: " .. (db.buffFood == "unfed" and "until you're Well Fed, food that gives you that buff goes first, by your buff order. After that, " or "") .. mealOrder("food") .. ", then whatever restores the most health." .. SMALL_NOTE
         .. (db.eatFight == "healing" and db.healWith ~= "stone" and potionOrder("Healing potions", "health") or "") .. MOVES_ON
 end
 
 local function manaOrder()
-    return "Water: " .. mealOrder("water") .. ", then whatever restores the most mana."
+    return "Water: " .. mealOrder("water") .. ", then whatever restores the most mana." .. SMALL_NOTE
         .. (db.drinkFight == "mana" and not (IS_MAGE and db.manaWith == "gem") and potionOrder("Mana potions", "mana") or "") .. MOVES_ON
 end
 

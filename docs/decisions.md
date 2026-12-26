@@ -16,6 +16,7 @@ Plenty of addons keep "best food" macros up to date, and a few also switch in co
 - **Conjured food and water go before bought.** They're free, and gone when you log out.
 - **Battleground food and water go first of all in that battleground.** Potions and bandages still go by strength, because battleground ones can be weaker. There, they only win a tie.
 - **Same strength:** the smaller stack goes first, to free up a bag slot.
+- **Small stacks of food and water:** a stack of 5 or fewer within 15% of the best in the same tier (same buff, battleground, conjured) goes first, to free a bag slot. Potions, bandages, healthstones and mana gems stay strictly strongest.
 - **Items are read from their descriptions, not a list of IDs.** New items work without an update. The cost is that it only works in English.
 - **Buff food is off until you turn it on.** People save it. With "When I'm not Well Fed", it goes by the buff and not by how much it restores, and counts the buff as gone in its last 30 seconds.
 - **The buff order starts from your talents.** If Forever Leveling BiS is installed, its numbers are used instead. It's optional, and Canteen has to work without it.

@@ -1,4 +1,4 @@
-<!-- The text for Canteen's CurseForge page, for 1.1. It isn't on the page yet. It's the readme without the GitHub parts, so change both together. How to put it up is in releasing.md. -->
+<!-- The text for Canteen's CurseForge page, live for 1.1. It's the readme without the GitHub parts, so change both together. How to put it up is in releasing.md. -->
 
 **Need health? Hit one button. Need mana? Hit the other.** You don't have to think about it.
 
@@ -72,6 +72,7 @@ I like simple addons that do one thing and do it well. I wanted this one to be e
 
 - Canteen is made for WoW Forever, and only works in English.
 - The game doesn't let macros change in combat. If something runs out mid-fight, the button moves on when the fight ends.
+- Use your healthstone or mana gem from the Canteen button. Using it from a separate button won't move Canteen on to your potion during that fight. If you'd rather keep a separate button, turn it off on the **Don't Use** tab.
 - The buttons are three normal macros, so Canteen needs three free spots in your general macros.
 - This is a beta, and I play a druid. If you play a mage, congratulations, you're testing the mana gems.
 - If something's off, leave a comment with your class, level and what you pressed. "It's broken" is harder to fix.

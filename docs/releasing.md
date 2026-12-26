@@ -56,8 +56,6 @@ If it failed before uploading, fix it, push to `main`, then move the tag: delete
 
 It can upload as the owner, so only the owner makes or replaces it, on [CurseForge's token page](https://www.curseforge.com/account/api-tokens). It goes straight into the GitHub secret. Never put it in a chat, a file or a commit. A new repo needs the secret added again.
 
-It hasn't been used yet, so the first real release is also its first test.
-
 ## The page itself
 
 The pipeline only sends the file and its notes. CurseForge's API can't change the description or the pictures, so those are done in the browser, on the [author site](https://authors.curseforge.com/#/projects/1897917/files). Skip the unofficial tools that copy your browser login.

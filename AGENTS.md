@@ -85,8 +85,9 @@ lua tests/canteen.lua MAGE
 - Every fix or new behavior gets a check in `tests/canteen.lua`.
 - The tests use a pretend WoW, so passing doesn't prove it works in the game. Say what still needs trying there.
 - After changing how something looks, and before every release, check the pictures with the `update-pictures` skill.
+- After making addon changes and passing both tests, always copy `Canteen.lua`, `Canteen.toc`, `LICENSE.txt` and `Logo.tga` into the local WoW `_forever_/Interface/AddOns/Canteen` folder (including after version bumps in `Canteen.toc`).
 
-On Windows, `tools\install.ps1` runs both and, if they pass, copies the addon into the game. Then type `/reload`. Changes to `Canteen.toc` or `Logo.tga` need a game restart.
+On Windows, `tools\install.ps1` runs both and, if they pass, copies the addon into the game. On macOS, copy those four files to `/Applications/World of Warcraft/_forever_/Interface/AddOns/Canteen`. Then type `/reload`. Changes to `Canteen.toc` or `Logo.tga` need a game restart.
 
 ## On a new computer
 

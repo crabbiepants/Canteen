@@ -269,6 +269,38 @@ combat = true bag = { { 929, 5 } } fire("BAG_UPDATE_DELAYED") pass(1) want("Heal
 combat = false fire("PLAYER_REGEN_ENABLED") pass(1) want("Health", TIP .. "/use [combat] item:929", "next best after combat")
 bags(8077, 1708) bags(1708) want("Mana", TIP .. "/use [nocombat] item:1708", "next best water")
 
+-- Small stacks of food or water (5 or fewer) within 15% of the best go first, to free a bag slot.
+do
+    local function stack(...) bag = { ... } fire("BAG_UPDATE_DELAYED") pass(1) end
+    ITEMS[9401] = { "Big Bread", 0, 5, "Use: Restores 1,000 health over 30 sec.  " .. MEAL .. "eating." }
+    ITEMS[9402] = { "Near Bread", 0, 5, "Use: Restores 850 health over 30 sec.  " .. MEAL .. "eating." }
+    ITEMS[9403] = { "Almost Bread", 0, 5, "Use: Restores 849 health over 30 sec.  " .. MEAL .. "eating." }
+    ITEMS[9404] = { "Tiny Bread", 0, 5, "Use: Restores 900 health over 30 sec.  " .. MEAL .. "eating." }
+    ITEMS[9405] = { "Big Water", 0, 5, "Use: Restores 1,000 mana over 30 sec.  " .. MEAL .. "drinking." }
+    ITEMS[9406] = { "Near Water", 0, 5, "Use: Restores 900 mana over 30 sec.  " .. MEAL .. "drinking." }
+    ITEMS[9407] = { "Conjured Near Bread", 0, 5, "Use: Restores 1,000 health over 30 sec.  " .. MEAL .. "eating.", conjured = true }
+    ITEMS[9408] = { "Near Potion", 0, 1, "Use: Restores 490 health." } -- within 15% of Greater Healing Potion (520)
+
+    stack({ 9401, 20 }, { 9402, 5 }) want("Health", TIP .. "/use [nocombat] item:9402", "exact 15% boundary, stack of 5 goes first")
+    stack({ 9402, 5 }, { 9401, 20 }) want("Health", TIP .. "/use [nocombat] item:9402", "same in reverse bag order")
+    stack({ 9401, 20 }, { 9402, 6 }) want("Health", TIP .. "/use [nocombat] item:9401", "stack of 6 is not small")
+    stack({ 9401, 20 }, { 9403, 1 }) want("Health", TIP .. "/use [nocombat] item:9401", "just under 85% does not win")
+    stack({ 9401, 4 }, { 9402, 1 }) want("Health", TIP .. "/use [nocombat] item:9401", "stronger small stack beats weaker small stack")
+    stack({ 9401, 20 }, { 9404, 3 }, { 9402, 2 }) want("Health", TIP .. "/use [nocombat] item:9402", "smallest eligible stack goes first")
+    stack({ 9405, 20 }, { 9406, 3 }) want("Mana", TIP .. "/use [nocombat] item:9406", "same for water")
+    stack({ 9407, 20 }, { 9402, 1 }) want("Health", TIP .. "/use [nocombat] item:9407", "conjured still beats bought small stack")
+    ITEMS[9410] = { "Big Buff Bread", 0, 5, "Use: Restores 1,000 health over 30 sec.  " .. MEAL .. "eating. If you spend at least 10 sec eating, you will become well fed and gain 10 Strength for 15 min." }
+    ITEMS[9411] = { "Small Plain Bread", 0, 5, "Use: Restores 950 health over 30 sec.  " .. MEAL .. "eating." }
+    local wasBuff, wasFed = CanteenDB.buffFood, wellFed
+    CanteenDB.buffFood, wellFed = "unfed", false
+    stack({ 9410, 20 }, { 9411, 1 }) want("Health", TIP .. "/use [nocombat] item:9410", "buff food still beats plain small stack when unfed")
+    CanteenDB.buffFood, wellFed = wasBuff, wasFed
+    stack({ 1710, 20 }, { 9408, 1 }) want("Health", TIP .. "/use [combat] item:1710", "potions stay strictly strongest")
+    ITEMS[9409] = { "Near Bandage", 0, 7, "Use: Heals 750 damage over 8 sec." }
+    stack({ 8544, 20 }, { 9409, 1 }) want("Bandage", TIP .. "/use [nochanneling,@player] item:8544", "bandages stay strictly strongest")
+    for id = 9401, 9411 do ITEMS[id] = nil end
+end
+
 -- Cooldown: the stone goes second, then first again when it's ready.
 cooldowns[5512] = { now, 120 }
 bags(5512, 1710) want("Health", TIP .. "/castsequence [combat] reset=combat item:1710, item:5512", "stone on cooldown")
@@ -440,7 +472,7 @@ do -- the (i) icons explain the order
     local function has(i, t) return says(i):find(t, 1, true) ~= nil end
     local buff, fight, with = CanteenDB.buffFood, CanteenDB.eatFight, CanteenDB.healWith
     CanteenDB.buffFood, CanteenDB.eatFight, CanteenDB.healWith = "never", "healing", "stone-potion"
-    check(has(1, "Food: conjured goes first, then whatever restores the most health.") and has(1, "full health go last") and has(1, "moves on to the next"), says(1))
+    check(has(1, "Food: conjured goes first, then whatever restores the most health.") and has(1, "5 or fewer") and has(1, "full health go last") and has(1, "moves on to the next"), says(1))
     CanteenDB.buffFood = "unfed" check(has(1, "by your buff order. After that, conjured goes first, then whatever"), says(1))
     CanteenDB.healWith = "stone" check(not has(1, "potions"), "no potions, nothing about them")
     CanteenDB.eatFight = "none" check(not has(1, "potions"), says(1))

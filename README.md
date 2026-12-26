@@ -112,6 +112,7 @@ There's an optional banner for when you're short on supplies. It's off until you
 
 - Canteen is made for WoW Forever, and only works in English.
 - The game doesn't let macros change in combat. If something runs out mid-fight, the button moves on when the fight ends.
+- Use your healthstone or mana gem from the Canteen button. Using it from a separate button won't move Canteen on to your potion during that fight. If you'd rather keep a separate button, turn it off on the **Don't Use** tab.
 - The buttons are three normal macros, so Canteen needs three free spots in your general macros.
 - It uses the game's own windows, fonts and buttons. There are no extra libraries to install.
 
