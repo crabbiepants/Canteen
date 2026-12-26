@@ -91,7 +91,7 @@ On Windows, `tools\install.ps1` runs both and, if they pass, copies the addon in
 
 ## On a new computer
 
-You need Git, Lua 5.1 (as `lua`) and the [GitHub CLI](https://cli.github.com), signed in as `crabbiepants` and not a work account. The tests run anywhere. `tools\install.ps1` and `tools\see.ps1` need Windows and the game.
+You need Git, Lua 5.1 (as `lua`) and the [GitHub CLI](https://cli.github.com), signed in as `crabbiepants` and not a work account. The tests run anywhere. `tools\install.ps1` and `tools\see.ps1` need Windows and the game. On macOS, `tools/see.sh` does the same window capture (needs Screen Recording permission).
 
 After cloning, run these once in the main folder. They set the right name on commits and turn on the checks in `tools/hooks`, which stop work emails, force pushes and merge commits:
 
