@@ -5,15 +5,15 @@ Last updated December 24, 2026. Keep this current: when something here is done o
 ## Where things stand
 
 - **1.0** is approved on CurseForge as an unlisted beta.
-- **1.2** is being released (`Canteen.toc` says 1.2, notes are in `CHANGELOG.md`).
-- **The CurseForge page** is up to date (including the separate healthstone/mana gem note). The project is still unlisted.
-- **The upload to CurseForge** ran for real on `v1.1` and succeeded. See [releasing.md](releasing.md).
+- **1.2** is released on CurseForge (`Canteen-v1.2-forever.zip`).
+- **GitHub** (`crabbiepants/Canteen`) is public with branch protection on `main` (no force pushes, no deleting, linear history).
+- **The CurseForge page** is up to date (including small stacks, separate healthstone/mana gem note, and the refreshed copy). The project is still unlisted.
+- **The upload to CurseForge** ran for real on `v1.1` and `v1.2` and succeeded. See [releasing.md](releasing.md).
 
 ## Planned
 
 1. **`/canteen report`,** a box of text to paste into a bug report. The details are in [issue #2](https://github.com/crabbiepants/Canteen/issues/2). It says "planned for 1.1", but it isn't started or in the notes.
-2. **Make the GitHub repo public.** Ask the owner how first: the plan is a fresh repo, not switching this one over. Then turn on GitHub's own rules for `main`: no force pushes, no deleting, straight history.
-3. **Take "Unlisted" off on CurseForge,** when the owner says so.
+2. **Take "Unlisted" off on CurseForge,** when the owner says so.
 
 ## Not seen in the game yet
 
