@@ -5,8 +5,8 @@ Last updated December 24, 2026. Keep this current: when something here is done o
 ## Where things stand
 
 - **1.0** is approved on CurseForge as an unlisted beta.
-- **1.1** is approved on CurseForge (`Canteen-v1.1-forever.zip`).
-- **The CurseForge page** is up to date for 1.1, with the 7 new screenshots and text from [curseforge-page.md](curseforge-page.md). The project is still unlisted.
+- **1.2** is being released (`Canteen.toc` says 1.2, notes are in `CHANGELOG.md`).
+- **The CurseForge page** is up to date (including the separate healthstone/mana gem note). The project is still unlisted.
 - **The upload to CurseForge** ran for real on `v1.1` and succeeded. See [releasing.md](releasing.md).
 
 ## Planned
