@@ -180,7 +180,7 @@ C_AddOns = { GetAddOnMetadata = function(name, field) return name == "Canteen" a
 SettingsPanel, optionsWait = widget(), 0 SettingsPanel.shown = false
 SettingsPanel.Close = function(w, skip) assert(not combat, "blocked in combat") w:Hide() if not skip then GameMenuFrame:Show() end end
 local optionsPage
-Settings = { RegisterCanvasLayoutCategory = function(frame, name) return { frame = frame, name = name }, {} end, RegisterAddOnCategory = function(category, extra) assert(category.name == "Canteen |TInterface\\AddOns\\Canteen\\Logo.tga:16|t" and extra == nil) optionsPage = category.frame end }
+Settings = { RegisterCanvasLayoutCategory = function(frame, name) return { frame = frame, name = name }, {} end, RegisterAddOnCategory = function(category, extra) assert(category.name == "Canteen" and extra == nil) optionsPage = category.frame end }
 MerchantFrame = widget()
 function CreateFrame(kind, name, parent) local w = widget(kind) w.madeIn = parent watcher = watcher or w if name then _G[name] = w end return w end
 

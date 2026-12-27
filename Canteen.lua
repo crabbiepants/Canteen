@@ -2366,8 +2366,7 @@ local function addToOptions()
         if InCombatLockdown() then return say("it's open behind Options, which can't be closed for you in combat.") end
         SettingsPanel:Close(true) -- true: don't go on to the Game Menu
     end)
-    local name = ("Canteen |T%s:16|t"):format(LOGO) -- the logo goes last, because the list is sorted by this
-    Settings.RegisterAddOnCategory((Settings.RegisterCanvasLayoutCategory(page, name)))
+    Settings.RegisterAddOnCategory((Settings.RegisterCanvasLayoutCategory(page, "Canteen")))
 end
 
 SLASH_CANTEEN1 = "/canteen"
