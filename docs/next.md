@@ -1,6 +1,6 @@
 # What's next
 
-Last updated December 26, 2026. Keep this current: when something here is done or changes, update it in the same commit.
+Last updated December 27, 2026. Keep this current: when something here is done or changes, update it in the same commit.
 
 ## Where things stand
 
@@ -17,6 +17,7 @@ Last updated December 26, 2026. Keep this current: when something here is done o
 
 The tests pass for these, but nobody has looked:
 
+- `Eat in Stealth` on a Rogue and `Eat in Prowl` on a Druid in Cat Form (both options: confirming `/use` followed by `!Stealth`/`!Prowl` keeps you seated and eating, `/stopmacro` keeps the food icon on `#showtooltip`, and Druid layout / Troll Rogue window height look right)
 - Troll Rapid Regeneration paired with bandages and "Friend under mouse" in game (solo casting, layout, `/stopmacro [channeling]`, and macro rename were verified on a level 1 Troll)
 - Cold login with buff food like Jungle Stew already in your bags, confirming it appears without `/reload`
 - The gold "Buff food is disabled" line in Don't Use, with Eat buff food on "Never"
