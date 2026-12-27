@@ -17,7 +17,7 @@ Last updated December 27, 2026. Keep this current: when something here is done o
 
 The tests pass for these, but nobody has looked:
 
-- `Eat in Stealth` on a Rogue and `Eat in Prowl` on a Druid in Cat Form (both options: confirming `/use` followed by `!Stealth`/`!Prowl` keeps you seated and eating, `/stopmacro` keeps the food icon on `#showtooltip`, and Druid layout / Troll Rogue window height look right)
+- `Eat and Stealth` on a Rogue and `Eat and Prowl in Cat Form` on a Druid (confirming `/use` followed by `!Stealth`/`!Prowl` keeps you seated and eating, `/canteen stealth` shows the red `UIErrorsFrame` alert and `/stopmacro` keeps the food icon on `#showtooltip`, and Druid layout / Troll Rogue window height look right)
 - Troll Rapid Regeneration paired with bandages and "Friend under mouse" in game (solo casting, layout, `/stopmacro [channeling]`, and macro rename were verified on a level 1 Troll)
 - Cold login with buff food like Jungle Stew already in your bags, confirming it appears without `/reload`
 - The gold "Buff food is disabled" line in Don't Use, with Eat buff food on "Never"
@@ -33,3 +33,5 @@ Don't build these without asking:
 - Leave raw fish alone, since people cook it
 - Move Stamina down the buff order for damage roles
 - Take the counts, like "(4)", off Don't Use
+- Optional UI sound alongside the red alert when Eat and Stealth/Prowl ignores a press while hidden ([issue #3](https://github.com/crabbiepants/Canteen/issues/3))
+- Extend Druid Cat Form Prowl to MP (Canteen) when drinking while already in Cat Form

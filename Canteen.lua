@@ -30,7 +30,7 @@ local DEFAULTS = {
     fewerTips = false,         -- hides the tooltips that explain things
     bandageOn = "me",          -- or "friend": the one under the mouse, then me
     rapidRegen = true,         -- trolls: use Rapid Regeneration before a bandage when it's ready
-    stealthEat = "off",        -- rogues & druids: "always" (eat then Stealth/Prowl) or "nostealth" (skip if already hidden)
+    stealthEat = false,        -- rogues & druids: eat and enter Stealth/Prowl on one press, ignoring presses while hidden
 }
 
 local CLASS = select(2, UnitClass("player"))
@@ -610,24 +610,34 @@ local function body(...)
     return table.concat(lines, "\n")
 end
 
-local stealthEatLines
+local stealthEatLines, warnStealth, clearStealth
 do
-    local stealthInfo
+    local stealthInfo, catSlot
     local CAT_FORM = "Cat Form"
 
     -- Cat Form's stance slot depends on which forms are learned (2 without Aquatic Form, 3 with it).
     local function catFormSlot()
+        if catSlot ~= nil then return catSlot or nil end
         if not GetNumShapeshiftForms or not GetShapeshiftFormInfo or not C_Spell.GetSpellInfo then return nil end
         for i = 1, GetNumShapeshiftForms() do
             local _, _, _, spellID = GetShapeshiftFormInfo(i)
             local info = spellID and C_Spell.GetSpellInfo(spellID)
-            if info and info.name == CAT_FORM then return i end
+            if info and info.name == CAT_FORM then
+                catSlot = i
+                return i
+            end
         end
+        catSlot = false
+        return nil
     end
 
-    -- Out-of-combat Stealth/Prowl lines for HP (Canteen). Returns optional /stopmacro and /cast lines.
+    function clearStealth()
+        stealthInfo, catSlot = nil, nil
+    end
+
+    -- Out-of-combat Stealth/Prowl lines for HP (Canteen). Always ignores presses while hidden so double-tapping won't break it.
     function stealthEatLines(hasFood)
-        if not STEALTH or not hasFood or db.stealthEat == "off" or not C_Spell.GetSpellInfo or not C_SpellBook then return nil, nil end
+        if not STEALTH or not hasFood or not db.stealthEat or not C_Spell.GetSpellInfo or not C_SpellBook then return nil, nil end
         stealthInfo = stealthInfo or C_Spell.GetSpellInfo(STEALTH)
         if not stealthInfo or not C_SpellBook.IsSpellKnown(stealthInfo.spellID) then return nil, nil end
         local cond = "nocombat"
@@ -636,8 +646,18 @@ do
             if not form then return nil, nil end
             cond = "nocombat,form:" .. form
         end
-        local stop = db.stealthEat == "nostealth" and ("/stopmacro [%s,stealth]"):format(cond) or nil
-        return stop, ("/cast [%s] !%s"):format(cond, stealthInfo.name)
+        return ("/canteen stealth\n/stopmacro [%s,stealth]"):format(cond), ("/cast [%s] !%s"):format(cond, stealthInfo.name)
+    end
+
+    function warnStealth()
+        if not STEALTH or InCombatLockdown() or not (IsStealthed and IsStealthed()) then return end
+        if IS_DRUID then
+            local slot = catFormSlot()
+            if not slot or not GetShapeshiftForm or GetShapeshiftForm() ~= slot then return end
+        end
+        if UIErrorsFrame and UIErrorsFrame.AddMessage then
+            UIErrorsFrame:AddMessage(IS_DRUID and "Canteen: ignored so Prowl won't break." or "Canteen: ignored so Stealth won't break.", 1, 0.1, 0.1)
+        end
     end
 end
 
@@ -1232,16 +1252,6 @@ do
     }
     MANA_CHOICES[#MANA_CHOICES + 1] = { "Nothing", { drinkFight = "none" }, "This button only drinks. Pressing it in combat does nothing." }
 
-    local STEALTH_CHOICES = IS_ROGUE and {
-        { "Off", { stealthEat = "off" }, "Just eats normally." },
-        { "Always", { stealthEat = "always" }, "Starts eating, then casts Stealth so you eat while hidden. Pressing it while already stealthed still eats and breaks Stealth, so don't double-tap." },
-        { "Only out of Stealth", { stealthEat = "nostealth" }, "Starts eating, then casts Stealth. Pressing it again while stealthed does nothing, so double-tapping won't waste food or break Stealth. To eat from Stealth, leave Stealth first." },
-    } or IS_DRUID and {
-        { "Off", { stealthEat = "off" }, "Just eats normally." },
-        { "In Cat Form", { stealthEat = "always" }, "In Cat Form, starts eating and casts Prowl so you eat while hidden. Other forms eat normally. Pressing it while already prowling still eats and breaks Prowl, so don't double-tap." },
-        { "Cat Form, out of Prowl", { stealthEat = "nostealth" }, "In Cat Form, starts eating and casts Prowl. Pressing it again while prowling does nothing, so double-tapping won't waste food or break Prowl. Other forms still eat normally. To eat from Prowl, leave Prowl first." },
-    } or nil
-
     local function bannerOn() return db.lowBanner end
 
     local AMOUNT_TIP = "Counts everything of that kind in your bags, not just the best. Uncheck it if you don't need reminders about these."
@@ -1262,10 +1272,10 @@ do
     local SMALL_NOTE = " A small stack (5 or fewer) within 15% of the best goes first, to free a bag slot."
 
     local function stealthOrder()
-        if not STEALTH or db.stealthEat == "off" then return "" end
-        local what = IS_DRUID and "In Cat Form, eating also casts Prowl" or "Eating also casts Stealth"
-        local extra = db.stealthEat == "nostealth" and (IS_DRUID and ", and presses while prowling do nothing." or ", and presses while stealthed do nothing.") or "."
-        return "\n\n" .. what .. extra
+        if not STEALTH or not db.stealthEat then return "" end
+        return IS_DRUID
+            and "\n\nIn Cat Form, eating also casts Prowl, and presses while prowling do nothing."
+            or "\n\nEating also casts Stealth, and presses while stealthed do nothing."
     end
 
     local function healthOrder()
@@ -1302,11 +1312,12 @@ do
                 tip = "Each press uses one item. The healthstone goes first because it's free and has its own cooldown, so your potion stays ready. "
                     .. "If it's still on cooldown when combat starts, the potion goes first.",
             },
-            STEALTH_CHOICES and {
-                text = IS_DRUID and "Eat in Prowl:" or "Eat in Stealth:", choices = STEALTH_CHOICES,
+            STEALTH and {
+                text = IS_DRUID and "Prowl:" or "Stealth:", check = "stealthEat",
+                label = IS_DRUID and "Eat and Prowl in Cat Form" or "Eat and Stealth",
                 tip = IS_DRUID
-                    and "In Cat Form, starts eating and enters Prowl on the same press, so you can eat while hidden. Other forms eat normally."
-                    or "Starts eating and enters Stealth on the same press, so you can eat while hidden.",
+                    and "In Cat Form, eats and casts Prowl on the same press. Ignores presses while already in Prowl so double-tapping won't break it. Other forms eat normally."
+                    or "Eats and casts Stealth on the same press. Ignores presses while already in Stealth so double-tapping won't break it.",
             } or nil,
         },
         {
@@ -2470,7 +2481,10 @@ local function addToOptions()
 end
 
 SLASH_CANTEEN1 = "/canteen"
-SlashCmdList.CANTEEN = toggleWindow
+SlashCmdList.CANTEEN = function(msg)
+    if msg and msg:match("^%s*stealth%s*$") then return warnStealth() end
+    toggleWindow()
+end
 
 -- Events ---------------------------------------------------------------------------------------
 
@@ -2509,7 +2523,6 @@ function handlers.PLAYER_LOGIN()
     end
     if db.healWith ~= "stone-potion" and db.healWith ~= "stone" then db.healWith = DEFAULTS.healWith end -- choices that are gone now
     if db.manaWith ~= "gem" then db.manaWith = DEFAULTS.manaWith end
-    if db.stealthEat ~= "always" and db.stealthEat ~= "nostealth" then db.stealthEat = DEFAULTS.stealthEat end
     if type(db.skipped) ~= "table" then db.skipped = {} end -- items you've turned off, each with its group and icon
     if type(db.carried) ~= "table" then db.carried = {} end -- kinds of supplies you've had, with an icon for each
     if AddonCompartmentFrame and AddonCompartmentFrame.RegisterAddon then
@@ -2586,7 +2599,10 @@ end
 
 if IS_TROLL then handlers.SPELL_UPDATE_COOLDOWN = onSpellCooldown end
 if STEALTH then
-    local function onStealthChange() if db and db.stealthEat ~= "off" then queue() end end
+    local function onStealthChange()
+        clearStealth()
+        if db and db.stealthEat then queue() end
+    end
     handlers.SPELLS_CHANGED = onStealthChange
     if IS_DRUID then handlers.UPDATE_SHAPESHIFT_FORMS = onStealthChange end
 end

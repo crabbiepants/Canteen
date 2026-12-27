@@ -65,8 +65,12 @@ local SPELLS = {
 }
 for _, info in pairs({ unpack({ SPELLS[1260270], SPELLS[1784], SPELLS[5215], SPELLS[5487], SPELLS[1066], SPELLS[768] }) }) do SPELLS[info.name] = info end
 local spellCDs, knownSpells, forms = {}, { [1260270] = true, [1784] = true, [5215] = true }, { 5487, 1066, 768 }
+local stealthed, formNow, errors = false, 0, {}
 function GetNumShapeshiftForms() return #forms end
 function GetShapeshiftFormInfo(i) return "tex", false, true, forms[i] end
+function GetShapeshiftForm() return formNow end
+function IsStealthed() return stealthed end
+UIErrorsFrame = { AddMessage = function(_, text, r, g, b) errors[#errors + 1] = { text = text, r = r, g = g, b = b } end }
 C_Spell = {
     GetSpellTexture = function(id) return "icon" .. id end,
     IsSpellDataCached = function(s) return not textless[s / 10] end,
@@ -446,7 +450,7 @@ local EAT, WATER = "\n/use [nocombat] item:4594", "\n/use [nocombat] item:1708"
 
 for _, w in ipairs(widgets) do
     if w.at and w.at[1] == "LEFT" and w.at[3] == "TOPLEFT" and w ~= CanteenFrame.fewer then
-        check(w.at[4] == 68 or w.at[4] == ({ Health = 90, Mana = 262, Bandage = 427, Food = 90, ["Healing potions"] = 90, Water = 262, ["Mana potions"] = 262, Bandages = 427 })[w.text] or w == all[5].heads[2].icon and w.at[4] == 240 or w.at[4] == 190 or w.at[4] == 405, "off the grid at " .. tostring(w.at[4])) check((w.at[5] + 22) % 20 == 0 or w.at[5] == -13, "off its line at " .. w.at[5]) end
+        check(w.at[4] == 68 or w.at[4] == ({ Health = 90, Mana = 262, Bandage = 427, Food = 90, ["Healing potions"] = 90, Water = 262, ["Mana potions"] = 262, Bandages = 427, ["Eat and Prowl in Cat Form"] = 212, ["Eat and Stealth"] = 212, ["Use Rapid Regeneration first"] = 212 })[w.text] or w == all[5].heads[2].icon and w.at[4] == 240 or w.at[4] == 190 or w.at[4] == 405, "off the grid at " .. tostring(w.at[4])) check((w.at[5] + 22) % 20 == 0 or w.at[5] == -13, "off its line at " .. w.at[5]) end
 end
 local tipTitle, tipText
 do -- the tabs
@@ -1100,10 +1104,10 @@ do
     check(table.concat(lines, " "):find("Bandages: the strongest goes first.", 1, true), "plain (i) tip when unchecked: " .. table.concat(lines, " "))
     rc.scripts.OnClick(rc) pass(1)
     want("Bandage", TIP .. "/stopmacro [channeling]\n/castsequence [@player] reset=180 Rapid Regeneration, item:8544", "Rapid Regeneration turned back on")
-    check(#CanteenFrame.sections[1].settings == 2, "Mage has no Eat in Stealth/Prowl setting")
+    check(#CanteenFrame.sections[1].settings == 2, "Mage has no Eat and Stealth/Prowl setting")
 end
 
--- Druid: Eat in Prowl dropdown under Health (off by default, Cat Form only, finds Cat Form slot dynamically).
+-- Druid: Eat and Prowl checkbox under Health (off by default, Cat Form only, finds Cat Form slot dynamically).
 do
     CLASS, RACE, maxMana = "DRUID", "NightElf", 1500
     CanteenDB, CanteenFrame, CanteenBuffOrder, CanteenReminder = nil, nil, nil, nil
@@ -1113,27 +1117,33 @@ do
     fire("PLAYER_LOGIN") pass(3)
     bags(4594, 1708, 5512, 1710, 3827, 8544)
     local dEat, dWrap = CanteenFrame.sections[1], CanteenFrame.sections[3]
-    check(#dEat.settings == 3 and dEat.settings[3].data.text == "Eat in Prowl:" and dEat.settings[3].dropdown.text == "Off", "Druid has Eat in Prowl off by default")
+    local dc = dEat.settings[3].check
+    check(#dEat.settings == 3 and dEat.settings[3].data.check == "stealthEat" and dEat.settings[3].data.text == "Prowl:" and dEat.settings[3].data.label == "Eat and Prowl in Cat Form" and dc.checked == false, "Druid has Eat and Prowl checkbox off by default")
     check(dWrap.settings[1].frame.at[3] - 26 >= -474 + 35, "Druid fits in window above bottom row: " .. dWrap.settings[1].frame.at[3])
     want("Health", TIP .. "/castsequence [combat] reset=combat item:5512, item:1710\n/use [nocombat] item:4594", "Druid off: plain food macro")
 
-    -- In Cat Form: adds !Prowl gated on Cat Form's stance slot; Mana button stays plain.
-    sounds = 0 dEat.settings[3].dropdown.radios["In Cat Form"]() pass(1)
-    check(CanteenDB.stealthEat == "always" and sounds == 1, "Druid switched to In Cat Form")
-    want("Health", TIP .. "/castsequence [combat] reset=combat item:5512, item:1710\n/use [nocombat] item:4594\n/cast [nocombat,form:3] !Prowl", "Druid In Cat Form macro")
+    -- Enabled: warns in red and stops while prowling, casts !Prowl in Cat Form; Mana button stays plain.
+    sounds = 0 dc.scripts.OnClick(dc) pass(1)
+    check(CanteenDB.stealthEat == true and dc.checked == true and sounds == 1, "Druid checked Eat and Prowl")
+    want("Health", TIP .. "/canteen stealth\n/stopmacro [nocombat,form:3,stealth]\n/castsequence [combat] reset=combat item:5512, item:1710\n/use [nocombat] item:4594\n/cast [nocombat,form:3] !Prowl", "Druid Eat and Prowl macro")
     want("Mana", TIP .. "/use [combat] item:3827\n/use [nocombat] item:1708", "Druid Mana button unchanged")
     lines = {} dEat.info.scripts.OnEnter(dEat.info) dEat.info.scripts.OnLeave(dEat.info)
-    check(table.concat(lines, " "):find("In Cat Form, eating also casts Prowl.", 1, true), "Druid (i) tip (always): " .. table.concat(lines, " "))
+    check(table.concat(lines, " "):find("In Cat Form, eating also casts Prowl, and presses while prowling do nothing.", 1, true), "Druid (i) tip: " .. table.concat(lines, " "))
 
-    -- Cat Form, out of Prowl: adds /stopmacro so double-tapping while prowling does nothing.
-    dEat.settings[3].dropdown.radios["Cat Form, out of Prowl"]() pass(1)
-    want("Health", TIP .. "/stopmacro [nocombat,form:3,stealth]\n/castsequence [combat] reset=combat item:5512, item:1710\n/use [nocombat] item:4594\n/cast [nocombat,form:3] !Prowl", "Druid Cat Form out of Prowl macro")
-    lines = {} dEat.info.scripts.OnEnter(dEat.info) dEat.info.scripts.OnLeave(dEat.info)
-    check(table.concat(lines, " "):find("presses while prowling do nothing.", 1, true), "Druid (i) tip (nostealth): " .. table.concat(lines, " "))
+    errors, stealthed, formNow, combat = {}, true, 3, false
+    SlashCmdList.CANTEEN("stealth")
+    check(#errors == 1 and errors[1].text == "Canteen: ignored so Prowl won't break." and errors[1].r == 1 and errors[1].g == 0.1 and errors[1].b == 0.1, "Druid red alert in Prowl")
+    errors, stealthed = {}, false SlashCmdList.CANTEEN("stealth")
+    check(#errors == 0, "Druid silent when not prowling")
+    errors, stealthed, formNow = {}, true, 1 SlashCmdList.CANTEEN("stealth")
+    check(#errors == 0, "Druid silent outside Cat Form")
+    errors, formNow, combat = {}, 3, true SlashCmdList.CANTEEN("stealth")
+    check(#errors == 0, "Druid silent in combat")
+    combat, stealthed, formNow = false, false, 0
 
     -- Skipped Aquatic Form: Cat Form is slot 2, and UPDATE_SHAPESHIFT_FORMS updates the macro.
     forms = { 5487, 768 } fire("UPDATE_SHAPESHIFT_FORMS") pass(1)
-    want("Health", TIP .. "/stopmacro [nocombat,form:2,stealth]\n/castsequence [combat] reset=combat item:5512, item:1710\n/use [nocombat] item:4594\n/cast [nocombat,form:2] !Prowl", "Druid Cat Form slot 2")
+    want("Health", TIP .. "/canteen stealth\n/stopmacro [nocombat,form:2,stealth]\n/castsequence [combat] reset=combat item:5512, item:1710\n/use [nocombat] item:4594\n/cast [nocombat,form:2] !Prowl", "Druid Cat Form slot 2")
 
     -- Before learning Cat Form or Prowl, or with no food in bags: Prowl lines are omitted.
     forms = { 5487 } fire("UPDATE_SHAPESHIFT_FORMS") pass(1)
@@ -1141,16 +1151,23 @@ do
     forms = { 5487, 1066, 768 } knownSpells = {} fire("SPELLS_CHANGED") pass(1)
     want("Health", TIP .. "/castsequence [combat] reset=combat item:5512, item:1710\n/use [nocombat] item:4594", "Druid without Prowl")
     knownSpells = { [5215] = true } fire("SPELLS_CHANGED") pass(1)
-    want("Health", TIP .. "/stopmacro [nocombat,form:3,stealth]\n/castsequence [combat] reset=combat item:5512, item:1710\n/use [nocombat] item:4594\n/cast [nocombat,form:3] !Prowl", "Druid Prowl learned")
+    want("Health", TIP .. "/canteen stealth\n/stopmacro [nocombat,form:3,stealth]\n/castsequence [combat] reset=combat item:5512, item:1710\n/use [nocombat] item:4594\n/cast [nocombat,form:3] !Prowl", "Druid Prowl learned")
     bags(1710)
     want("Health", TIP .. "/use [combat] item:1710", "Druid with no food omits Prowl")
 
-    -- Unknown saved value resets to off on login.
+    -- Cache invalidates even while the setting is unchecked.
+    bags(4594, 1708, 5512, 1710, 3827, 8544)
+    dc.scripts.OnClick(dc) pass(1)
+    forms = { 5487, 768 } fire("UPDATE_SHAPESHIFT_FORMS") pass(1)
+    dc.scripts.OnClick(dc) pass(1)
+    want("Health", TIP .. "/canteen stealth\n/stopmacro [nocombat,form:2,stealth]\n/castsequence [combat] reset=combat item:5512, item:1710\n/use [nocombat] item:4594\n/cast [nocombat,form:2] !Prowl", "Druid refreshes Cat Form slot after re-enabling")
+
+    -- Non-boolean saved value resets to false on login.
     CanteenDB.stealthEat = "bogus" fire("PLAYER_LOGIN") pass(3)
-    check(CanteenDB.stealthEat == "off", "invalid stealthEat resets to off")
+    check(CanteenDB.stealthEat == false, "invalid stealthEat resets to false")
 end
 
--- Rogue (Troll): Eat in Stealth dropdown under Health, alongside Rapid Regeneration under Bandage.
+-- Rogue (Troll): Eat and Stealth checkbox under Health, alongside Rapid Regeneration under Bandage.
 do
     CLASS, RACE, maxMana = "ROGUE", "Troll", 0
     CanteenDB, CanteenFrame, CanteenBuffOrder, CanteenReminder = nil, nil, nil, nil
@@ -1160,21 +1177,26 @@ do
     fire("PLAYER_LOGIN") pass(3)
     bags(4594, 5512, 1710, 8544)
     local rEat, rWrap = CanteenFrame.sections[1], CanteenFrame.sections[3]
-    check(#rEat.settings == 3 and rEat.settings[3].data.text == "Eat in Stealth:" and rEat.settings[3].dropdown.text == "Off", "Rogue has Eat in Stealth off by default")
+    local rc = rEat.settings[3].check
+    check(#rEat.settings == 3 and rEat.settings[3].data.check == "stealthEat" and rEat.settings[3].data.text == "Stealth:" and rEat.settings[3].data.label == "Eat and Stealth" and rc.checked == false, "Rogue has Eat and Stealth checkbox off by default")
     check(rWrap.settings[2].frame.at[3] - 26 >= -500 + 35, "Troll Rogue fits in window above bottom row: " .. rWrap.settings[2].frame.at[3])
     want("Health", TIP .. "/castsequence [combat] reset=combat item:5512, item:1710\n/use [nocombat] item:4594", "Rogue off: plain food macro")
 
-    -- Always: eats then casts !Stealth.
-    rEat.settings[3].dropdown.radios["Always"]() pass(1)
-    want("Health", TIP .. "/castsequence [combat] reset=combat item:5512, item:1710\n/use [nocombat] item:4594\n/cast [nocombat] !Stealth", "Rogue Always macro")
+    -- Enabled: warns in red and stops while stealthed, eats then casts !Stealth.
+    rc.scripts.OnClick(rc) pass(1)
+    check(CanteenDB.stealthEat == true and rc.checked == true, "Rogue checked Eat and Stealth")
+    want("Health", TIP .. "/canteen stealth\n/stopmacro [nocombat,stealth]\n/castsequence [combat] reset=combat item:5512, item:1710\n/use [nocombat] item:4594\n/cast [nocombat] !Stealth", "Rogue Eat and Stealth macro")
     lines = {} rEat.info.scripts.OnEnter(rEat.info) rEat.info.scripts.OnLeave(rEat.info)
-    check(table.concat(lines, " "):find("Eating also casts Stealth.", 1, true), "Rogue (i) tip (always): " .. table.concat(lines, " "))
+    check(table.concat(lines, " "):find("Eating also casts Stealth, and presses while stealthed do nothing.", 1, true), "Rogue (i) tip: " .. table.concat(lines, " "))
 
-    -- Only out of Stealth: stops when already stealthed out of combat.
-    rEat.settings[3].dropdown.radios["Only out of Stealth"]() pass(1)
-    want("Health", TIP .. "/stopmacro [nocombat,stealth]\n/castsequence [combat] reset=combat item:5512, item:1710\n/use [nocombat] item:4594\n/cast [nocombat] !Stealth", "Rogue Only out of Stealth macro")
-    lines = {} rEat.info.scripts.OnEnter(rEat.info) rEat.info.scripts.OnLeave(rEat.info)
-    check(table.concat(lines, " "):find("presses while stealthed do nothing.", 1, true), "Rogue (i) tip (nostealth): " .. table.concat(lines, " "))
+    errors, stealthed, combat = {}, true, false
+    SlashCmdList.CANTEEN("stealth")
+    check(#errors == 1 and errors[1].text == "Canteen: ignored so Stealth won't break." and errors[1].r == 1 and errors[1].g == 0.1 and errors[1].b == 0.1, "Rogue red alert in Stealth")
+    errors, stealthed = {}, false SlashCmdList.CANTEEN("stealth")
+    check(#errors == 0, "Rogue silent when not stealthed")
+    errors, stealthed, combat = {}, true, true SlashCmdList.CANTEEN("stealth")
+    check(#errors == 0, "Rogue silent in combat")
+    combat, stealthed = false, false
 
     -- Without Stealth known or without food, Stealth lines are omitted.
     knownSpells = { [1260270] = true } fire("SPELLS_CHANGED") pass(1)
@@ -1182,6 +1204,12 @@ do
     knownSpells = { [1260270] = true, [1784] = true } fire("SPELLS_CHANGED") pass(1)
     bags(1710)
     want("Health", TIP .. "/use [combat] item:1710", "Rogue with no food omits Stealth")
+
+    -- Unchecking returns to the plain food macro.
+    bags(4594, 5512, 1710, 8544)
+    rc.scripts.OnClick(rc) pass(1)
+    check(CanteenDB.stealthEat == false and rc.checked == false, "Rogue unchecked Eat and Stealth")
+    want("Health", TIP .. "/castsequence [combat] reset=combat item:5512, item:1710\n/use [nocombat] item:4594", "Rogue turned back off")
 end
 
 realPrint(("%d checks: %s"):format(checks, fails == 0 and "ALL PASSED" or fails .. " FAILED"))
