@@ -2,7 +2,7 @@
 ## Title: Canteen
 ## Notes: Three buttons that always use the best food, water, potions, healthstone and bandage in your bags. Type /canteen.
 ## Author: crabbiepants
-## Version: 1.2
+## Version: 1.3
 ## X-License: MIT
 ## X-Curse-Project-ID: 1897917
 ## IconTexture: Interface\AddOns\Canteen\Logo.tga

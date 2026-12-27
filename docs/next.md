@@ -1,14 +1,13 @@
 # What's next
 
-Last updated December 24, 2026. Keep this current: when something here is done or changes, update it in the same commit.
+Last updated December 26, 2026. Keep this current: when something here is done or changes, update it in the same commit.
 
 ## Where things stand
 
-- **1.0** is approved on CurseForge as an unlisted beta.
-- **1.2** is released on CurseForge (`Canteen-v1.2-forever.zip`).
+- **1.3** is released on CurseForge (`Canteen-v1.3-forever.zip`): adds Troll Rapid Regeneration on the Bandage button, renames macros to `HP (Canteen)` / `MP (Canteen)` / `Band (Canteen)` in place, and fixes the `?` flicker while channeling.
 - **GitHub** (`crabbiepants/Canteen`) is public with branch protection on `main` (no force pushes, no deleting, linear history).
-- **The CurseForge page** is **public** and up to date (including small stacks, separate healthstone/mana gem note, refreshed copy, and the GitHub source link).
-- **The upload to CurseForge** ran for real on `v1.1` and `v1.2` and succeeded. See [releasing.md](releasing.md).
+- **The CurseForge page** is **public** and updated for 1.3 from [curseforge-page.md](curseforge-page.md).
+- **The upload to CurseForge** ran for real on `v1.1`, `v1.2`, and `v1.3` and succeeded. See [releasing.md](releasing.md).
 
 ## Planned
 
@@ -18,6 +17,7 @@ Last updated December 24, 2026. Keep this current: when something here is done o
 
 The tests pass for these, but nobody has looked:
 
+- Troll Rapid Regeneration paired with bandages and "Friend under mouse" in game (solo casting, layout, `/stopmacro [channeling]`, and macro rename were verified on a level 1 Troll)
 - Cold login with buff food like Jungle Stew already in your bags, confirming it appears without `/reload`
 - The gold "Buff food is disabled" line in Don't Use, with Eat buff food on "Never"
 - The order tooltip on "Best food" in the window

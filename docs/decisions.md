@@ -17,6 +17,7 @@ Plenty of addons keep "best food" macros up to date, and a few also switch in co
 - **Battleground food and water go first of all in that battleground.** Potions and bandages still go by strength, because battleground ones can be weaker. There, they only win a tie.
 - **Same strength:** the smaller stack goes first, to free up a bag slot.
 - **Small stacks of food and water:** a stack of 5 or fewer within 15% of the best in the same tier (same buff, battleground, conjured) goes first, to free a bag slot. Potions, bandages, healthstones and mana gems stay strictly strongest.
+- **Troll Rapid Regeneration on the Bandage button:** Trolls get a "Use Rapid Regeneration" checkbox (on by default) that puts Rapid Regeneration ahead of bandages when it's ready, since it acts like a free self-bandage. Other racials (like Cannibalize, which needs a nearby corpse) and class defensives stay out.
 - **Items are read from their descriptions, not a list of IDs.** New items work without an update. The cost is that it only works in English.
 - **Buff food is off until you turn it on.** People save it. With "When I'm not Well Fed", it goes by the buff and not by how much it restores, and counts the buff as gone in its last 30 seconds.
 - **The buff order starts from your talents.** If Forever Leveling BiS is installed, its numbers are used instead. It's optional, and Canteen has to work without it.
@@ -24,6 +25,7 @@ Plenty of addons keep "best food" macros up to date, and a few also switch in co
 
 ## How it looks and talks
 
+- **Macro names start with the short label:** `HP (Canteen)`, `MP (Canteen)`, and `Band (Canteen)` instead of `Canteen *`, so action bar buttons don't all truncate to `Cante`, while still showing Canteen ownership in `/m` and avoiding collisions with a player's own `HP`/`MP` macros. Old `Canteen *` and `Pantry *` macros are renamed in place.
 - **The window opens by itself once per character,** so the first step is hard to miss.
 - **The shine is soft.** It can stay on for a while, and the game's bright proc glow means "press this now".
 - **Tooltips on the bar show the whole order.** That answers "what am I about to eat?" without opening anything.

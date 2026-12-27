@@ -1,7 +1,12 @@
 -- Keeps three macros pointed at the best consumables in your bags. Macros can't change in combat, so
 -- everything is worked out before a fight. Items are read from their own descriptions (English client).
 
-local MACROS = { mana = "Canteen Mana", health = "Canteen Health", bandage = "Canteen Bandage" }
+local MACROS = { mana = "MP (Canteen)", health = "HP (Canteen)", bandage = "Band (Canteen)" }
+local OLD_MACROS = {
+    mana = { "Canteen Mana", "Pantry Mana" },
+    health = { "Canteen Health", "Pantry Health" },
+    bandage = { "Canteen Bandage", "Pantry Bandage" },
+}
 local ICON = "INV_Misc_QuestionMark"
 local MAX_GENERAL_MACROS = 120
 
@@ -24,9 +29,12 @@ local DEFAULTS = {
     lowBandageOn = true,
     fewerTips = false,         -- hides the tooltips that explain things
     bandageOn = "me",          -- or "friend": the one under the mouse, then me
+    rapidRegen = true,         -- trolls: use Rapid Regeneration before a bandage when it's ready
 }
 
 local IS_MAGE = select(2, UnitClass("player")) == "MAGE" -- only mages can use mana gems
+local IS_TROLL = UnitRace and select(2, UnitRace("player")) == "Troll" or false -- trolls have Rapid Regeneration
+local RAPID_REGEN = "Rapid Regeneration"
 
 local db
 local plan = {}
@@ -439,6 +447,15 @@ local function cooldownLeft(item)
     return math.max(0, start + duration - GetTime())
 end
 
+-- Seconds until a spell can be cast again, ignoring the global cooldown.
+local function spellCooldownLeft(spellID)
+    local cd = C_Spell.GetSpellCooldown and C_Spell.GetSpellCooldown(spellID)
+    if not cd then return 0 end
+    local start, duration = plainNumber(cd.startTime) or 0, plainNumber(cd.duration) or 0
+    if start <= 0 or duration <= 1.5 then return 0 end
+    return math.max(0, start + duration - GetTime())
+end
+
 -- Choosing -------------------------------------------------------------------------------------
 
 local fed = true -- whether you're Well Fed, for the setting that needs to know
@@ -678,6 +695,50 @@ local function findLow(items, usesMana)
     return low, counts
 end
 
+local regenOnCD, regenWait = false, false
+
+-- Troll racial: Rapid Regeneration acts like a free self-bandage on a 3-minute cooldown.
+-- Second result: whether it's on cooldown right now.
+local function rapidRegen()
+    if not IS_TROLL or not db.rapidRegen or not C_Spell.GetSpellInfo or not C_SpellBook then return nil, false end
+    local info = C_Spell.GetSpellInfo(RAPID_REGEN)
+    if not info or not C_SpellBook.IsSpellKnown(info.spellID) then return nil, false end
+    local wait = spellCooldownLeft(info.spellID)
+    regenOnCD = wait > 0
+    if wait > 0 and not regenWait then
+        regenWait = true
+        C_Timer.After(wait + 0.5, function()
+            regenWait = false
+            queue()
+        end)
+    end
+    return { id = info.spellID, name = info.name, icon = info.iconID, spell = true }, wait > 0
+end
+
+local STOP_CHANNEL = "/stopmacro [channeling]" -- stops re-presses from restarting a channel without turning #showtooltip into ?
+
+local function makeBandage(wrap, bandages, regen, regenCD)
+    if regen and (not regenCD or not wrap) then
+        local friend = not regenCD and db.bandageOn == "friend" and wrap and "/use [@mouseover,help,nodead] item:" .. wrap.id or nil
+        local selfLine = not regenCD and wrap and ("/castsequence [@player] reset=180 %s, item:%d"):format(regen.name, wrap.id)
+            or "/cast " .. regen.name
+        return {
+            icon = regen,
+            lines = {
+                { when = "Any time:", kind = "Racial", item = regen },
+                { when = "Next press:", kind = "Bandage", item = wrap, order = bandages, none = "none you can use" },
+            },
+            body = body(STOP_CHANNEL, friend, selfLine),
+        }
+    end
+    local target = db.bandageOn == "friend" and "[@mouseover,help,nodead]" or ""
+    return {
+        icon = wrap,
+        lines = { { when = "Any time:", kind = "Bandage", item = wrap, order = bandages, none = "none you can use" } },
+        body = body(wrap and STOP_CHANNEL, wrap and "/use " .. target .. "[@player] item:" .. wrap.id),
+    }
+end
+
 local function makePlan()
     local bag, maxHealth, maxMana = readBags()
     local items = {} -- without the ones you've turned off
@@ -710,7 +771,7 @@ local function makePlan()
     end
 
     local wrap = best(items, "health", "bandage")
-    local target = db.bandageOn == "friend" and "[nochanneling,@mouseover,help,nodead]" or ""
+    local regen, regenCD = rapidRegen()
     local low, counts = findLow(items, usesMana)
     return {
         bag = bag,
@@ -718,11 +779,7 @@ local function makePlan()
         counts = counts,
         health = makePart(db.eatFight, food, have),
         mana = makePart(db.drinkFight, water, have),
-        bandage = {
-            icon = wrap,
-            lines = { { when = "Any time:", kind = "Bandage", item = wrap, order = inPriority(items, "health", "bandage"), none = "none you can use" } },
-            body = body(wrap and "/use " .. target .. "[nochanneling,@player] item:" .. wrap.id),
-        },
+        bandage = makeBandage(wrap, inPriority(items, "health", "bandage"), regen, regenCD),
     }
 end
 
@@ -731,9 +788,16 @@ end
 local warned
 
 -- Returns whether the macro changed.
-local function writeMacro(name, text)
+local function writeMacro(key, text)
+    local name = MACROS[key]
     local index = GetMacroIndexByName(name)
-    local old = index == 0 and GetMacroIndexByName((name:gsub("^Canteen", "Pantry"))) or 0 -- the addon's first name
+    local old = 0
+    if index == 0 then
+        for _, prior in ipairs(OLD_MACROS[key]) do
+            old = GetMacroIndexByName(prior)
+            if old > 0 then break end
+        end
+    end
     if old > 0 then -- renamed, so it keeps its place on your bars
         EditMacro(old, name, ICON, text)
         return true
@@ -765,7 +829,7 @@ local function update()
     end
     plan = makePlan()
     local changed = {}
-    for key, name in pairs(MACROS) do changed[key] = writeMacro(name, plan[key].body) end
+    for key in pairs(MACROS) do changed[key] = writeMacro(key, plan[key].body) end
     if byYou and (changed.health or changed.mana or changed.bandage) then PlaySound(SOUNDKIT.IG_ABILITY_ICON_DROP) end
     byYou = false
     shine()
@@ -1021,7 +1085,7 @@ end
 -- What a line says, for the window and the action bar.
 local function lineText(line, hideCount)
     return (line.kind and "|cffffd100" .. line.kind .. ":|r  " or "") .. (line.item
-        and (hideCount and line.item.name or ("%s (%d)"):format(line.item.name, line.item.count))
+        and ((hideCount or not line.item.count) and line.item.name or ("%s (%d)"):format(line.item.name, line.item.count))
         or "|cff808080" .. line.none .. "|r")
 end
 
@@ -1136,6 +1200,11 @@ local function manaOrder()
         .. (db.drinkFight == "mana" and not (IS_MAGE and db.manaWith == "gem") and potionOrder("Mana potions", "mana") or "") .. MOVES_ON
 end
 
+local function bandageOrder()
+    return (IS_TROLL and db.rapidRegen and "Rapid Regeneration goes first when it's ready, then your strongest bandage."
+        or "Bandages: the strongest goes first.") .. " Pressing again while it's healing doesn't restart it." .. MOVES_ON
+end
+
 local SECTIONS = {
     {
         tab = 1, title = "Health", macro = "health", order = healthOrder,
@@ -1166,7 +1235,7 @@ local SECTIONS = {
     },
     {
         tab = 1, title = "Bandage", macro = "bandage",
-        order = "Bandages: the strongest goes first. Pressing again while it's healing doesn't restart it." .. MOVES_ON,
+        order = bandageOrder,
         {
             text = "Use on:", tip = "Moving or taking damage stops a bandage. After one, that person can't be bandaged again for a minute.",
             choices = {
@@ -1174,6 +1243,10 @@ local SECTIONS = {
                 { "Friend under mouse", { bandageOn = "friend" }, "Bandages the friend your mouse is over. If it isn't over one, it bandages you." },
             },
         },
+        IS_TROLL and {
+            text = "Racial:", check = "rapidRegen", label = "Use Rapid Regeneration first",
+            tip = "Uses your Troll racial Rapid Regeneration before a bandage when it's ready, since it's free. When Use on is set to Friend under mouse, hovering a friend still bandages them.",
+        } or nil,
     },
     {
         tab = 2, title = "Low supplies banner",
@@ -1204,7 +1277,7 @@ local SECTIONS = {
 }
 
 -- Everything lines up on these: icons, labels, what they're set to, and the buttons on the right.
-local WIDTH, HEIGHT, LINE, SETTING = 555, 448, 20, 26 -- the last two: a line of text, and a row with a setting
+local WIDTH, HEIGHT, LINE, SETTING = 555, IS_TROLL and (IS_MAGE and 494 or 474) or 448, 20, 26 -- the last two: a line of text, and a row with a setting
 local ICON_X, LABEL_X, CONTROL_X, SIDE_X, SIDE_WIDTH = 20, 68, 190, 405, 130
 local FOOTER = 20 -- the middle of the bottom row, from the bottom
 local COLUMNS = { { LABEL_X, 114 }, { 240, 104 }, { SIDE_X, 84 } } -- where each starts, and how far in its boxes are
@@ -1368,7 +1441,7 @@ end
 -- "Best food", because it's only the best for now. Pointing at it shows what's next.
 local function windowLine(line)
     if not line then return "" end
-    if not line.item then return lineText(line) end
+    if not line.item or line.item.spell then return lineText(line) end
     return ("|cffffd100Best %s:|r  %s (%d)"):format(line.kind:lower(), line.item.name, line.item.count)
 end
 
@@ -1396,7 +1469,7 @@ local function refreshSection(section)
         row.when:SetText(line and line.when or "")
         row.what:SetText(windowLine(line))
         row.hover.item, row.hover.line = line and line.item, line
-        row.hover:SetShown(row.hover.item ~= nil)
+        row.hover:SetShown(row.hover.item ~= nil and row.hover.line.order ~= nil)
         row.hover:SetWidth(math.max(1, math.min(row.what:GetStringWidth(), WIDTH - CONTROL_X - ICON_X)))
     end
     return #part.lines
@@ -1499,8 +1572,10 @@ local function addText(parent, font, x, middle, text)
     return line
 end
 
+local changed
+
 -- The check box covers the setting's name too, so you can click either.
-local function newCheck(row, setting, name, tip)
+local function newCheck(row, setting, name, tip, macro)
     local check = CreateFrame("CheckButton", nil, row.frame, "UICheckButtonTemplate")
     check.setting = setting
     check:SetSize(24, 24)
@@ -1508,6 +1583,7 @@ local function newCheck(row, setting, name, tip)
     check:SetScript("OnClick", function()
         if row.box then row.box:ClearFocus() end
         db[setting] = not db[setting]
+        if macro then return changed(macro) end
         refreshWindow()
         if row.box then queue(0) end
     end)
@@ -1515,16 +1591,16 @@ local function newCheck(row, setting, name, tip)
     return check
 end
 
-local function buildCheck(row, setting, name, tip)
-    row.check = newCheck(row, setting, name, tip)
+local function buildCheck(row, setting, name, tip, macro)
+    row.check = newCheck(row, setting, name, tip, macro)
     row.check:SetPoint("LEFT", CONTROL_X - 4, 0)
     row.check:SetHitRectInsets(LABEL_X - CONTROL_X, 0, 0, 0) -- the name can be clicked too
 end
 
 -- One with its name after it.
-local function checkFirst(row, setting, name, tip, x)
+local function checkFirst(row, setting, name, tip, x, macro)
     local label = addText(row.frame, "GameFontHighlightSmall", x + 22, -SETTING / 2, name)
-    local check = newCheck(row, setting, name, tip)
+    local check = newCheck(row, setting, name, tip, macro)
     check:SetPoint("LEFT", x - 4, 0)
     check:SetHitRectInsets(0, -4 - label:GetStringWidth(), 0, 0)
     return check
@@ -1573,7 +1649,7 @@ local function buildNumber(row, setting, name, x)
     row.box = box
 end
 
-local function changed(macro)
+function changed(macro)
     clicked, byYou = macro, true
     refreshWindow()
     queue(0)
@@ -1797,8 +1873,10 @@ local function buildSetting(parent, data, macro)
         row.hover:EnableMouse(true)
         addTip(row.hover, (data.text:gsub(":$", "")), data.tip)
         buildDropdown(row, data.choices, macro)
+    elseif data.label then
+        row.check = checkFirst(row, data.check, data.label, data.tip, CONTROL_X, macro)
     else
-        buildCheck(row, data.check, data.text, data.tip)
+        buildCheck(row, data.check, data.text, data.tip, macro)
     end
     if data.button then
         local button = CreateFrame("Button", nil, row.frame, "UIPanelButtonTemplate")
@@ -2402,6 +2480,13 @@ function handlers.SPELL_DATA_LOAD_RESULT(spell, success)
         textReady[spell] = success and true or nil
         if success then queue() end
     end
+end
+
+function handlers.SPELL_UPDATE_COOLDOWN()
+    if not IS_TROLL or not db or not db.rapidRegen or InCombatLockdown() or not C_Spell.GetSpellInfo then return end
+    local info = C_Spell.GetSpellInfo(RAPID_REGEN)
+    if not info then return end
+    if (spellCooldownLeft(info.spellID) > 0) ~= regenOnCD then queue() end
 end
 
 -- What you can use may have changed, so read your supplies again. Everything else in your bags stays known,

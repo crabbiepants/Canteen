@@ -16,8 +16,6 @@
   <a href="#good-to-know">Good to know</a>
 </p>
 
-**Need health? Hit one button. Need mana? Hit the other.** You don't have to think about it.
-
 Canteen keeps three auto-updating macros pointed at the best consumables in your bags: food, water, potions, healthstones, mana gems and bandages. Whether you need to eat, drink or heal in combat, they switch automatically when you find something better or run out.
 
 <p align="center">
@@ -39,7 +37,7 @@ To install it by hand, put `Canteen.lua`, `Canteen.toc` and `Logo.tga` in `World
 | **Bandage** | Your best bandage | The same |
 
 - Rather save your potions? Under **Use in combat**, pick **Healthstone only** for Health, or **Nothing** for either one.
-- Bandages go on you, or on the friend under your mouse if you prefer. Pressing again while it's healing doesn't restart it.
+- Bandages go on you, or on the friend under your mouse if you prefer. Trolls use **Rapid Regeneration** first when it's ready (with a checkbox to turn it off if you'd rather save it). Pressing again while channeling doesn't cancel or restart it.
 
 Here they are in the middle of a fight. Mana and Health have switched to potions on their own:
 
@@ -117,9 +115,9 @@ I like simple addons that do one thing and do it well. A lot of the ones I tried
 - Canteen is made for WoW Forever, and only works in English.
 - The game doesn't let macros change in combat. If something runs out mid-fight, the button moves on when the fight ends.
 - Use your healthstone or mana gem from the Canteen button. Using it from a separate button won't move Canteen on to your potion during that fight. If you'd rather keep a separate button, turn it off on the **Don't Use** tab.
-- The buttons are three normal macros, so Canteen needs three free spots in your general macros.
-- This is a beta, and I play a druid. If you play a mage, congratulations, you're testing the mana gems.
-- It uses the game's own windows, fonts and buttons. There are no extra libraries to install.
+- Needs three free spots in your General macros (doesn't touch character-specific macros).
+- No extra libraries or dependencies to install.
+- I play a druid, so if you play a mage (mana gems) or a troll (Rapid Regeneration), let me know how they feel.
 
 ## Something's off?
 

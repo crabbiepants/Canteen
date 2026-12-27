@@ -1,4 +1,5 @@
-## 1.2
+## 1.3
 
-- Food and water now finish a small stack (5 or fewer) first when it's within 15% of the best in the same tier, to free a bag slot. Potions, bandages, healthstones, and mana gems still go strictly by strength.
-- Updated the Health and Mana `(i)` tooltips to explain the small-stack rule.
+- Trolls now use Rapid Regeneration before bandages on the Bandage button when it's ready (even with no bandages in your bags), with a Troll-only checkbox under Bandage to turn it off if you'd rather save it. When **Use on** is set to **Friend under mouse**, hovering a friend still bandages them.
+- Renamed the three macros to `HP (Canteen)`, `MP (Canteen)`, and `Band (Canteen)` so they're easier to tell apart on action bars. Existing `Canteen Health`, `Canteen Mana`, and `Canteen Bandage` macros are renamed in place automatically, keeping your bar slots and keybinds intact.
+- Fixed the Bandage button briefly showing a `?` icon while channeling a bandage or Rapid Regeneration. Pressing it again while channeling still won't cancel or restart the channel.

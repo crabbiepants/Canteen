@@ -1,4 +1,4 @@
-<!-- The text for Canteen's CurseForge page, live for 1.2. It's the readme without the GitHub parts, so change both together. How to put it up is in releasing.md. -->
+<!-- The text for Canteen's CurseForge page, live for 1.3. It's the readme without the GitHub parts, so change both together. How to put it up is in releasing.md. -->
 
 **Need health? Hit one button. Need mana? Hit the other.** You don't have to think about it.
 
@@ -10,7 +10,7 @@ Canteen keeps three auto-updating macros pointed at the best consumables in your
 
 - **Health:** your best food. In combat, your healthstone, then a healing potion.
 - **Mana:** your best water. In combat, a mana potion. Mages use their mana gem first.
-- **Bandage:** your best bandage, on you or on the friend under your mouse. Pressing again while it's healing doesn't restart it.
+- **Bandage:** your best bandage, on you or on the friend under your mouse. Trolls use **Rapid Regeneration** first when it's ready (with a checkbox to turn it off if you'd rather save it). Pressing again while channeling doesn't cancel or restart it.
 
 Rather save your potions? Under **Use in combat**, pick **Healthstone only** for Health, or **Nothing** for either one.
 
@@ -73,8 +73,8 @@ I like simple addons that do one thing and do it well. A lot of the ones I tried
 - Canteen is made for WoW Forever, and only works in English.
 - The game doesn't let macros change in combat. If something runs out mid-fight, the button moves on when the fight ends.
 - Use your healthstone or mana gem from the Canteen button. Using it from a separate button won't move Canteen on to your potion during that fight. If you'd rather keep a separate button, turn it off on the **Don't Use** tab.
-- The buttons are three normal macros, so Canteen needs three free spots in your general macros.
-- It uses the game's own windows, fonts and buttons. There are no extra libraries to install.
-- This is a beta, and I play a druid. If you play a mage, congratulations, you're testing the mana gems.
+- Needs three free spots in your General macros (doesn't touch character-specific macros).
+- No extra libraries or dependencies to install.
+- I play a druid, so if you play a mage (mana gems) or a troll (Rapid Regeneration), let me know how they feel.
 - If something's off, leave a comment with your class, level and what you pressed. "It's broken" is harder to fix.
 - Open source under the MIT license.

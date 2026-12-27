@@ -30,8 +30,9 @@ local ITEMS = {
 
 ITEMS[5513] = { "Mana Jade", 0, 8, "Use: Restores 550 to 650 mana.", conjured = true }
 ITEMS[8078] = { "Conjured Banquet", 0, 5, "Use: Restores 900 health and 900 mana over 24 sec.  " .. MEAL .. "eating.", conjured = true }
-local CLASS = arg[1] or "DRUID"
+local CLASS, RACE = arg[1] or "DRUID", arg[2] or "NightElf"
 function UnitClass() return CLASS, CLASS end
+function UnitRace() return RACE, RACE, RACE == "Troll" and 8 or 4 end
 local TREES = { DRUID = { { 574, "Balance" }, { 134, "Feral Combat" }, { 573, "Restoration" } }, MAGE = { { 237, "Arcane" }, { 8, "Fire" }, { 6, "Frost" } } }
 local spec, points, noConfig = 1, { { 0, 0, 0 }, { 0, 0, 0 } }, false
 C_SpecializationInfo = { GetActiveSpecGroup = function() return spec end, GetCombatConfigIDForSpecGroup = function(g) if not noConfig then return 70 + g end end }
@@ -50,7 +51,15 @@ C_Container = {
 }
 local needs, level = {}, 38
 local textless, textAsked = {}, {} -- items whose Use: text hasn't loaded
-C_Spell = { GetSpellTexture = function(id) return "icon" .. id end, IsSpellDataCached = function(s) return not textless[s / 10] end, RequestLoadSpellData = function(s) textAsked[s] = (textAsked[s] or 0) + 1 end }
+local spellCDs, knownSpells = {}, { [1260270] = true }
+C_Spell = {
+    GetSpellTexture = function(id) return "icon" .. id end,
+    IsSpellDataCached = function(s) return not textless[s / 10] end,
+    RequestLoadSpellData = function(s) textAsked[s] = (textAsked[s] or 0) + 1 end,
+    GetSpellInfo = function(id) if id == "Rapid Regeneration" or id == 1260270 then return { name = "Rapid Regeneration", spellID = 1260270, iconID = "iconRegen" } end end,
+    GetSpellCooldown = function(id) local c = spellCDs[id] return c and { startTime = c[1], duration = c[2], isEnabled = true, isActive = c[2] > 0 } or { startTime = 0, duration = 0, isEnabled = true, isActive = false } end,
+}
+C_SpellBook = { IsSpellKnown = function(id) return knownSpells[id] == true end }
 function UnitLevel() return level end
 local uncached, itemAsked = {}, {} -- items whose full data isn't cached yet, even if their name is
 C_Item = {
@@ -177,7 +186,8 @@ function CreateFrame(kind, name, parent) local w = widget(kind) w.madeIn = paren
 
 assert(loadfile(FILE))("Canteen", {})
 local function fire(event, ...) watcher.scripts.OnEvent(watcher, event, ...) end
-local function body(which) local _, m = find("Canteen " .. which) return m and m.body end
+local MACRO_NAMES = { Health = "HP (Canteen)", Mana = "MP (Canteen)", Bandage = "Band (Canteen)" }
+local function body(which) local _, m = find(MACRO_NAMES[which]) return m and m.body end
 local function want(which, text, why) check(body(which) == text, why .. "\n  wanted: " .. text:gsub("\n", " | ") .. "\n  got:    " .. tostring(body(which)):gsub("\n", " | ")) end
 local function bags(...) bag = {} for i, id in ipairs({ ... }) do bag[i] = { id, 5 } end fire("BAG_UPDATE_DELAYED") pass(1) end
 local TIP = "#showtooltip\n"
@@ -196,10 +206,10 @@ for i, old in ipairs({ { remindTown = true, remindAnywhere = false, remindVendor
     CanteenDB = old fire("PLAYER_LOGIN") pass(3) check(CanteenDB.lowBanner == (i < 3), "from 1.0, number " .. i)
     for _, k in ipairs({ "remindTown", "remindAnywhere", "remindVendor", "vendorLevel", "vendorLow", "bannerLocked", "shine" }) do check(CanteenDB[k] == nil, "cleaned up: " .. k) end
 end
--- Macros from the addon's first name are renamed where they are.
-CanteenDB, macros = nil, { { name = "Other", icon = "", body = "x" }, { name = "Pantry Health", icon = "", body = "old" } } fire("PLAYER_LOGIN") pass(3)
+-- Macros from older names are renamed in place, keeping bar slots and leaving no old macros behind.
+CanteenDB, macros = nil, { { name = "Other", icon = "", body = "x" }, { name = "Pantry Health", icon = "", body = "old" }, { name = "Canteen Mana", icon = "", body = "old" }, { name = "Canteen Bandage", icon = "", body = "old" } } fire("PLAYER_LOGIN") pass(3)
 check(CanteenDB.lowBanner == false, "no banner to start with")
-check(find("Canteen Health") == 2 and not find("Pantry Health") and #macros == 4 and macros[1].body == "x", "old macros renamed in place")
+check(find("HP (Canteen)") == 2 and find("MP (Canteen)") == 3 and find("Band (Canteen)") == 4 and not find("Pantry Health") and not find("Canteen Mana") and not find("Canteen Bandage") and #macros == 4 and macros[1].body == "x", "old macros renamed in place")
 said = {} fire("PLAYER_LOGIN") pass(3) check(#said == 0, "no welcome the second time")
 CanteenDB, macros = nil, {}
 fire("PLAYER_LOGIN") pass(3)
@@ -213,7 +223,7 @@ want("Mana", "#showtooltip", "empty bags")
 bags(6948, 2589, 2459, 1710, 929, 3928, 3827, 1708, 4594, 3729, 5512, 8544, 14529, 19067)
 want("Mana", TIP .. "/use [combat] item:3827\n/use [nocombat] item:1708", "mana")
 want("Health", TIP .. "/castsequence [combat] reset=combat item:5512, item:1710\n/use [nocombat] item:4594", "health: plain food, stone first, no red potion")
-want("Bandage", TIP .. "/use [nochanneling,@player] item:8544", "bandage: not the red or Warsong one")
+want("Bandage", TIP .. "/stopmacro [channeling]\n/use [@player] item:8544", "bandage: not the red or Warsong one")
 
 -- Nothing is rewritten when nothing changed.
 local before = edits
@@ -222,15 +232,15 @@ check(edits == before, "an unchanged bag rewrote a macro")
 
 -- Conjured first, Warsong bandage inside Warsong, buff food only, unusual wording.
 bags(1708, 8077) want("Mana", TIP .. "/use [nocombat] item:8077", "conjured water first")
-instance = 489 fire("PLAYER_ENTERING_WORLD") bags(8544, 19067) want("Bandage", TIP .. "/use [nochanneling,@player] item:19067", "Warsong bandage")
-bags(8544, 19068) want("Bandage", TIP .. "/use [nochanneling,@player] item:19068", "a tie goes to the battleground one")
+instance = 489 fire("PLAYER_ENTERING_WORLD") bags(8544, 19067) want("Bandage", TIP .. "/stopmacro [channeling]\n/use [@player] item:19067", "Warsong bandage")
+bags(8544, 19068) want("Bandage", TIP .. "/stopmacro [channeling]\n/use [@player] item:19068", "a tie goes to the battleground one")
 do local was = instance -- battleground supplies, by what their descriptions say
     local function there(place) instance = place fire("PLAYER_ENTERING_WORLD") end
     for place, name in pairs({ [489] = "Warsong Gulch", [2996] = "Warsong Gulch", [529] = "Arathi Basin", [2997] = "Darkspear Islands", [30] = "Alterac Valley" }) do
         ITEMS[9101] = { "Their Bandage", 0, 7, place == 30 and "Use: Heals 1384 damage over 8 sec." or "Use: Heals 1384 damage over 8 sec. Usable only inside " .. name .. ".", red = place == 30 and nil }
         ITEMS[9102] = { "Their Ration", 0, 5, "Use: Restores 700 health and 900 mana over 30 sec. " .. MEAL .. "eating. Usable only inside " .. name .. "." }
         ITEMS[9103] = { "Their Draught", 0, 1, "Use: Restores 700 to 900 health. This item may only be used in PvP Battlegrounds." }
-        there(place) bags(4594, 9102) want("Health", TIP .. "/use [nocombat] item:9102", "rations first in " .. name) bags(8544, 9101) want("Bandage", TIP .. "/use [nochanneling,@player] item:9101", "their bandage in " .. name)
+        there(place) bags(4594, 9102) want("Health", TIP .. "/use [nocombat] item:9102", "rations first in " .. name) bags(8544, 9101) want("Bandage", TIP .. "/stopmacro [channeling]\n/use [@player] item:9101", "their bandage in " .. name)
         bags(9103) want("Health", TIP .. "/use [combat] item:9103", "a draught in " .. name)
         there(place == 529 and 489 or 529) bags(4594, 9102) want("Health", TIP .. "/use [nocombat] item:4594", "not in another battleground")
         there(0) bags(4594, 9102) want("Health", TIP .. "/use [nocombat] item:4594", "not outside") bags(9103, 1710) want("Health", TIP .. "/use [combat] item:1710", "no draughts outside")
@@ -239,15 +249,15 @@ do local was = instance -- battleground supplies, by what their descriptions say
     -- Filed under "Other", and amounts with decimals.
     ITEMS[9104], ITEMS[9105] = { "Combat Healing Potion", 0, 8, "Use: Restores 875 to 1125 health." }, { "Dense Runecloth Bandage", 0, 8, "Use: Heals 3400 damage over 8 sec." }
     ITEMS[9106], ITEMS[9107] = { "Weak Tea", 0, 5, "Use: Restores 191.5 mana over 18 sec.  " .. MEAL .. "drinking." }, { "Root Tea", 0, 5, "Use: Restores 1679.4 mana over 27 sec.  " .. MEAL .. "drinking." }
-    bags(9104) want("Health", TIP .. "/use [combat] item:9104", "a potion by name") bags(8544, 9105) want("Bandage", TIP .. "/use [nochanneling,@player] item:9105", "a bandage by name")
+    bags(9104) want("Health", TIP .. "/use [combat] item:9104", "a potion by name") bags(8544, 9105) want("Bandage", TIP .. "/stopmacro [channeling]\n/use [@player] item:9105", "a bandage by name")
     bags(9106, 9107) want("Mana", TIP .. "/use [nocombat] item:9107", "decimals") bags(1708, 9107) want("Mana", TIP .. "/use [nocombat] item:9107", "1679.4 beats 1344")
     for id = 9101, 9107 do ITEMS[id] = nil end there(was)
 end
-bags(19067, 19068) want("Bandage", TIP .. "/use [nochanneling,@player] item:19067", "otherwise the strongest")
+bags(19067, 19068) want("Bandage", TIP .. "/stopmacro [channeling]\n/use [@player] item:19067", "otherwise the strongest")
 do local was = instance bags(4594, 8077, 19062) want("Health", TIP .. "/use [nocombat] item:19062", "weaker rations first in there") want("Mana", TIP .. "/use [nocombat] item:19062", "even before conjured")
     instance = 0 fire("PLAYER_ENTERING_WORLD") bags(4594, 8077, 19062, 8544, 19068) want("Health", TIP .. "/use [nocombat] item:4594", "but not outside") want("Mana", TIP .. "/use [nocombat] item:8077", "conjured again outside")
-    want("Bandage", TIP .. "/use [nochanneling,@player] item:8544", "and the usual bandage") instance = was fire("PLAYER_ENTERING_WORLD") pass(1) end
-instance = 0 fire("PLAYER_ENTERING_WORLD") pass(1) want("Bandage", TIP .. "/use [nochanneling,@player] item:8544", "back outside")
+    want("Bandage", TIP .. "/stopmacro [channeling]\n/use [@player] item:8544", "and the usual bandage") instance = was fire("PLAYER_ENTERING_WORLD") pass(1) end
+instance = 0 fire("PLAYER_ENTERING_WORLD") pass(1) want("Bandage", TIP .. "/stopmacro [channeling]\n/use [@player] item:8544", "back outside")
 bags(3729, 1710) want("Health", TIP .. "/use [combat] item:1710", "buff food is left alone, and a potion is never used at rest")
 bags(4594, 20031) want("Health", TIP .. "/use [nocombat] item:4594", "874 beats 50% of 1400")
 bags(5405) want("Health", TIP .. "/use [combat] item:5405", "potion that restores both") want("Mana", TIP .. "/use [combat] item:5405", "potion that restores both")
@@ -297,7 +307,7 @@ do
     CanteenDB.buffFood, wellFed = wasBuff, wasFed
     stack({ 1710, 20 }, { 9408, 1 }) want("Health", TIP .. "/use [combat] item:1710", "potions stay strictly strongest")
     ITEMS[9409] = { "Near Bandage", 0, 7, "Use: Heals 750 damage over 8 sec." }
-    stack({ 8544, 20 }, { 9409, 1 }) want("Bandage", TIP .. "/use [nochanneling,@player] item:8544", "bandages stay strictly strongest")
+    stack({ 8544, 20 }, { 9409, 1 }) want("Bandage", TIP .. "/stopmacro [channeling]\n/use [@player] item:8544", "bandages stay strictly strongest")
     for id = 9401, 9411 do ITEMS[id] = nil end
 end
 
@@ -388,7 +398,7 @@ end
 
 -- Window: every control, by its label.
 bags(1710, 929, 3827, 1708, 4594, 3729, 5512, 8544)
-bars[30] = "Canteen Health"
+bars[30] = "HP (Canteen)"
 SlashCmdList.CANTEEN("") pass(1)
 local all = CanteenFrame.sections
 local eatS, drinkS, wrapS = all[1], all[2], all[3]
@@ -527,15 +537,15 @@ for i, title in pairs({ [4] = "Low supplies banner", [5] = "How many I like to c
 end
 check(eatS.missing.text == "" and eatS.keyButton.shown and eatS.keyButton.text == "Key: Shift+Z" and not drinkS.keyButton.shown and drinkS.missing.text:find("Drag", 1, true), "keys")
 status(eatS, "Out of combat: Best food: Rockscale Cod (5) / In combat: Best healthstone: Minor Healthstone (5) / Next press: Best healing potion: Greater Healing Potion (5)")
-bars[30] = "Canteen Mana" fire("ACTIONBAR_SLOT_CHANGED", 30) pass(0)
+bars[30] = "MP (Canteen)" fire("ACTIONBAR_SLOT_CHANGED", 30) pass(0)
 check(drinkS.missing.text == "" and drinkS.keyButton.text == "Key: Shift+Z" and drinkS.keyButton.shown and not eatS.keyButton.shown and eatS.missing.text:find("Drag", 1, true), "key follows a drag at once")
-bars[30], bars[31] = nil, "Canteen Mana" fire("ACTIONBAR_SLOT_CHANGED", 30) pass(0)
+bars[30], bars[31] = nil, "MP (Canteen)" fire("ACTIONBAR_SLOT_CHANGED", 30) pass(0)
 check(drinkS.missing.text == "" and drinkS.keyButton.shown and drinkS.keyButton.text == "Set a key", "on a bar without a key")
 local function keyTip(s) s.keyButton.scripts.OnEnter(s.keyButton) return tipText end
 check(keyTip(drinkS):find("Action Bar 4, button 7", 1, true), "says where: " .. keyTip(drinkS))
-bars[31] = nil bars[4] = "Canteen Mana" fire("ACTIONBAR_SLOT_CHANGED", 4) pass(0) check(keyTip(drinkS):find("Action Bar 1, button 4", 1, true), "main bar: " .. keyTip(drinkS))
-bars[4] = nil bars[30] = "Canteen Mana" fire("ACTIONBAR_SLOT_CHANGED", 30) pass(0) check(keyTip(drinkS):find("Press Shift+Z or click", 1, true), "with a key")
-bars[30], bars[31] = nil, "Canteen Mana" fire("ACTIONBAR_SLOT_CHANGED", 30) pass(0)
+bars[31] = nil bars[4] = "MP (Canteen)" fire("ACTIONBAR_SLOT_CHANGED", 4) pass(0) check(keyTip(drinkS):find("Action Bar 1, button 4", 1, true), "main bar: " .. keyTip(drinkS))
+bars[4] = nil bars[30] = "MP (Canteen)" fire("ACTIONBAR_SLOT_CHANGED", 30) pass(0) check(keyTip(drinkS):find("Press Shift+Z or click", 1, true), "with a key")
+bars[30], bars[31] = nil, "MP (Canteen)" fire("ACTIONBAR_SLOT_CHANGED", 30) pass(0)
 click("healWith", "stone") want("Health", TIP .. "/use [combat] item:5512" .. EAT, "stone only")
 
 click("eatFight", "none") want("Health", TIP .. EAT:sub(2), "nothing in a fight")
@@ -698,13 +708,13 @@ bags(8078, 1708) want("Mana", TIP .. "/use [nocombat] item:8078", "a meal that r
 bags() status(wrapS, "Any time: Bandage: none you can use")
 combat = true click("eatFight", "none") combat = false fire("PLAYER_REGEN_ENABLED") pass(1)
 bags(8544) click("bandageOn", "friend")
-want("Bandage", TIP .. "/use [nochanneling,@mouseover,help,nodead][nochanneling,@player] item:8544", "friend")
+want("Bandage", TIP .. "/stopmacro [channeling]\n/use [@mouseover,help,nodead][@player] item:8544", "friend")
 for _, w in ipairs(widgets) do if w.scripts.OnDragStart and w.scripts.OnEnter and w.kind == "Button" then w.scripts.OnEnter(w) w.scripts.OnDragStart(w) w.scripts.OnLeave(w) end end
-check(picked == "Canteen Bandage", "dragging picks up the macro")
+check(picked == "Band (Canteen)", "dragging picks up the macro")
 
 -- The gold pulse on icons that aren't on a bar.
 bars = {} fire("ACTIONBAR_SLOT_CHANGED", 30) pass(0) check(eatS.hint.shown and drinkS.hint.shown and wrapS.hint.shown and eatS.hint.lit_now, "all three pulse") check(eatS.back.shown and drinkS.back.shown and wrapS.back.shown and wrapS.missing.text:find("Not on your bars", 1, true), "and are gold, saying why")
-bars = { [30] = "Canteen Health" } fire("ACTIONBAR_SLOT_CHANGED", 30) pass(0) check(not eatS.hint.shown and drinkS.hint.shown, "stops once it's on a bar") check(not eatS.back.shown and eatS.missing.text == "" and drinkS.back.shown, "and that one looks normal again")
+bars = { [30] = "HP (Canteen)" } fire("ACTIONBAR_SLOT_CHANGED", 30) pass(0) check(not eatS.hint.shown and drinkS.hint.shown, "stops once it's on a bar") check(not eatS.back.shown and eatS.missing.text == "" and drinkS.back.shown, "and that one looks normal again")
 bars = {} fire("ACTIONBAR_SLOT_CHANGED", 30) pass(0) check(eatS.hint.shown, "back when it's taken off")
 
 -- Telling you the bar button changed.
@@ -715,14 +725,14 @@ local function set(_, setting, value) pick(setting, value) pass(0) end -- withou
 bag = { { 1710, 5 }, { 5512, 1 }, { 4594, 5 }, { 1708, 5 }, { 3827, 5 }, { 8544, 5 } } fire("BAG_UPDATE_DELAYED") pass(10)
 click("eatFight", "healing") click("healWith", "stone-potion") pass(10)
 bars = {} set(eatS, "healWith", "stone") check(eatS.note.text == "" and lit() == 0, "not on a bar: nothing to say")
-bars = { [30] = "Canteen Health", [31] = "Canteen Mana" }
+bars = { [30] = "HP (Canteen)", [31] = "MP (Canteen)" }
 set(eatS, "healWith", "stone-potion") check(eatS.note.text:find("Bar button updated", 1, true) and lit() == 1, "says so and glows " .. lit())
 check((drinkS.note.text or "") == "", "only the one that changed")
 pass(4) check(eatS.note.text == "" and lit() == 0, "then stops")
 set(eatS, "healWith", "stone") pass(2) set(eatS, "healWith", "stone-potion") pass(2) check(eatS.note.text ~= "", "a second change starts the fade over") pass(2) check(eatS.note.text == "", "then it fades")
 set(eatS, "healWith", "stone") CanteenFrame:Hide() CanteenFrame:Show() check(eatS.note.text == "", "closing the window clears it") pass(1) set(eatS, "healWith", "stone-potion") pass(4)
 set(eatS, "healWith", "stone-potion") check(eatS.note.text:find("Already up to date", 1, true) and lit() == 0, "same answer") pass(4)
-bars = { [1] = "Canteen Health", [73] = "Canteen Health", [30] = "Canteen Health" }
+bars = { [1] = "HP (Canteen)", [73] = "HP (Canteen)", [30] = "HP (Canteen)" }
 set(eatS, "healWith", "stone") check(lit() == 2, "the main bar page you can see, and Bar 4: " .. lit()) pass(4) set(eatS, "healWith", "stone-potion") pass(4)
 bag[1] = nil bag = { { 929, 5 }, { 4594, 5 } } fire("BAG_UPDATE_DELAYED") pass(1) check(lit() == 0 and eatS.note.text == "", "bag changes don't glow")
 combat = true set(eatS, "eatFight", "none") check(eatS.note.text:find("Updates after combat", 1, true) and lit() == 0, "waits in combat") pass(20)
@@ -744,7 +754,7 @@ end
 do -- shining when buff food is next
     local function aura(v) wellFed = v fire("UNIT_AURA", "player") pass(1) end
     local plain, buff = TIP .. "/use [nocombat] item:4594", TIP .. "/use [nocombat] item:3729"
-    click("eatFight", "healing") click("healWith", "stone-potion") bars = { [30] = "Canteen Health", [31] = "Canteen Mana" } aura(false) bags(4594, 3729) pass(5)
+    click("eatFight", "healing") click("healWith", "stone-potion") bars = { [30] = "HP (Canteen)", [31] = "MP (Canteen)" } aura(false) bags(4594, 3729) pass(5)
     CanteenDB.buffFood = "always" fire("PLAYER_LOGIN") pass(5) check(lit() == 0, "only for the setting that goes by Well Fed")
     click("buffFood", "unfed") pass(5) want("Health", buff, "buff food is next") check(lit() == 1, "so it shines: " .. lit()) pass(60) check(lit() == 1, "and keeps shining")
     aura(true) check(lit() == 0, "stops once Well Fed") want("Health", plain, "plain food") aura(false) check(lit() == 1, "again when it wears off")
@@ -754,7 +764,7 @@ do -- shining when buff food is next
     aura(now + 100) check(lit() == 0, "a short one") combat = true fire("PLAYER_REGEN_DISABLED") pass(80) check(lit() == 0, "not in combat") combat = false fire("PLAYER_REGEN_ENABLED") pass(1) check(lit() == 1, "right after it") want("Health", buff, "with buff food")
     fire("PLAYER_REGEN_DISABLED") check(lit() == 0, "off when a fight starts") combat = true fire("ACTIONBAR_SLOT_CHANGED", 30) pass(1) check(lit() == 0, "stays off") combat = false fire("PLAYER_REGEN_ENABLED") pass(1)
     bags(4594) check(lit() == 0, "no buff food left") bags(4594, 3729) check(lit() == 1, "back with more")
-    bars = { [1] = "Canteen Health", [73] = "Canteen Health" } fire("ACTIONBAR_SLOT_CHANGED", 1) pass(1) check(lit() == 1, "moved to the main bar, the page you can see")
+    bars = { [1] = "HP (Canteen)", [73] = "HP (Canteen)" } fire("ACTIONBAR_SLOT_CHANGED", 1) pass(1) check(lit() == 1, "moved to the main bar, the page you can see")
     _G.ActionButton1.action = 97 fire("UPDATE_BONUS_ACTIONBAR") pass(1) check(lit() == 0, "another form without it") _G.ActionButton1.action = 73 fire("ACTIONBAR_PAGE_CHANGED") pass(1) check(lit() == 1, "and back")
     click("buffFood", "never") pass(5) check(lit() == 0, "off with Never") aura(false)
 end
@@ -893,7 +903,7 @@ do
     local function press() drinkS.keyButton.scripts.OnClick(drinkS.keyButton) end
     if not CanteenFrame.shown then CanteenFrame:Show() end
     press() check(loads == 0 and CanteenFrame.shown, "not on a bar: nothing to set")
-    bars = { [31] = "Canteen Mana" } fire("ACTIONBAR_SLOT_CHANGED", 31) pass(0)
+    bars = { [31] = "MP (Canteen)" } fire("ACTIONBAR_SLOT_CHANGED", 31) pass(0)
     combat = true press() check(loads == 0 and CanteenFrame.shown, "not in combat") combat = false
     press() check(loads == 1 and QuickKeybindFrame.shown and not CanteenFrame.shown and lit() == 1, "opens the game's mode and lights the button")
     local function back() return CanteenFrame.shown and not SettingsPanel.shown and not GameMenuFrame.shown end
@@ -938,7 +948,7 @@ end
 local lines = {}
 GameTooltip.AddLine = function(_, t) lines[#lines + 1] = plain((t:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""))) end
 GameTooltip.AddDoubleLine = function(_, l, r) lines[#lines + 1] = l:gsub("|T.-|t ", "") .. " = " .. uncolored(r) end
-bars = { [30] = "Canteen Mana", [31] = "Something else" }
+bars = { [30] = "MP (Canteen)", [31] = "Something else" }
 barTip(GameTooltip, 30) check(table.concat(lines, "/") == " /Out of combat: Water/1.  Conjured Mineral Water (1) = 835 mana/2.  Sweet Nectar (20) = 1,344 mana/In combat: Mana potion/1.  Mana Potion (3) = 520 mana", table.concat(lines, "/"))
 lines = {} combat = true barTip(GameTooltip, 30) combat = false check(#lines > 3 and not table.concat(lines, "/"):find("%(%d"), "no counts in combat: " .. table.concat(lines, "/"))
 lines = {} barTip(GameTooltip, 31) barTip(GameTooltip, 32) check(#lines == 0, "other buttons are left alone")
@@ -1012,5 +1022,69 @@ maxMana = 0 bags(1708, 3827) want("Mana", "#showtooltip", "no mana bar")
 said = {} macros = {} for i = 1, 120 do macros[i] = { name = "x" .. i, body = "" } end
 fire("BAG_UPDATE_DELAYED") pass(1)
 check(#macros == 120 and #said == 1, "full macro list says so once, said " .. #said)
+check(#wrapS.settings == 1, "non-Troll has no Rapid Regeneration setting")
+
+-- Troll racial: Rapid Regeneration before bandages, with its own Troll-only checkbox.
+do
+    CLASS, RACE, maxMana = "MAGE", "Troll", 1500
+    CanteenDB, CanteenFrame, CanteenBuffOrder, CanteenReminder = nil, nil, nil, nil
+    macros, bars, timers, watcher, spellCDs = {}, {}, {}, nil, {}
+    knownSpells = { [1260270] = true }
+    assert(loadfile(FILE))("Canteen", {})
+    fire("PLAYER_LOGIN") pass(3)
+    bags(4594, 1708, 5512, 1710, 5513, 3827, 8544)
+    want("Bandage", TIP .. "/stopmacro [channeling]\n/castsequence [@player] reset=180 Rapid Regeneration, item:8544", "Troll: Rapid Regeneration then bandage")
+    local tWrap = CanteenFrame.sections[3]
+    check(#tWrap.settings == 2 and tWrap.settings[2].data.check == "rapidRegen" and tWrap.settings[2].data.text == "Racial:" and tWrap.settings[2].data.label == "Use Rapid Regeneration first" and tWrap.settings[2].check.checked == true, "Troll has Rapid Regeneration checkbox on by default")
+    local last = tWrap.settings[2].frame.at[3]
+    check(last - 26 >= -494 + 35, "Troll Mage fits in window above bottom row: " .. last)
+    status(tWrap, "Any time: Racial: Rapid Regeneration / Next press: Best bandage: Mageweave Bandage (5)", "Troll bandage status")
+    check(not tWrap.rows[1].hover.shown and tWrap.rows[2].hover.shown, "only the bandage row has an order tooltip")
+
+    -- Action bar tooltip for Troll Bandage shows the racial without a count, plus the bandage list.
+    lines = {} bars[30] = "Band (Canteen)" barTip(GameTooltip, 30)
+    check(table.concat(lines, "/") == " /Any time: Racial: Rapid Regeneration/Next press: Bandage/1.  Mageweave Bandage (5) = 800 health", "Troll bar tip: " .. table.concat(lines, "/"))
+
+    -- Bandage (i) tooltip mentions Rapid Regeneration when enabled.
+    lines = {} tWrap.info.scripts.OnEnter(tWrap.info) tWrap.info.scripts.OnLeave(tWrap.info)
+    check(table.concat(lines, " "):find("Rapid Regeneration goes first", 1, true), "Troll (i) tip: " .. table.concat(lines, " "))
+
+    -- Friend under mouse: still bandages the mouseover friend, then Rapid Regeneration / bandage on self.
+    tWrap.settings[1].dropdown.radios["Friend under mouse"]() pass(1)
+    want("Bandage", TIP .. "/stopmacro [channeling]\n/use [@mouseover,help,nodead] item:8544\n/castsequence [@player] reset=180 Rapid Regeneration, item:8544", "Troll friend under mouse")
+    tWrap.settings[1].dropdown.radios["Me"]() pass(1)
+
+    -- Works even with no bandages in bags, and keeps showing Rapid Regeneration while on cooldown instead of a ?.
+    bags(4594)
+    want("Bandage", TIP .. "/stopmacro [channeling]\n/cast Rapid Regeneration", "Troll Rapid Regeneration with no bandages")
+    status(tWrap, "Any time: Racial: Rapid Regeneration / Next press: Bandage: none you can use", "Troll status without bandages")
+    spellCDs[1260270] = { now, 180 } fire("SPELL_UPDATE_COOLDOWN") pass(1)
+    want("Bandage", TIP .. "/stopmacro [channeling]\n/cast Rapid Regeneration", "keeps Rapid Regeneration on bar while on CD with no bandages")
+    spellCDs[1260270] = nil pass(185) pass(1)
+    bags(4594, 8544)
+
+    -- Global cooldown does not swap away from Rapid Regeneration.
+    spellCDs[1260270] = { now, 1.5 } fire("SPELL_UPDATE_COOLDOWN") pass(1)
+    want("Bandage", TIP .. "/stopmacro [channeling]\n/castsequence [@player] reset=180 Rapid Regeneration, item:8544", "GCD ignored for Rapid Regeneration")
+
+    -- Real 3-minute cooldown swaps to bandage, then flips back when ready.
+    spellCDs[1260270] = { now, 180 } fire("SPELL_UPDATE_COOLDOWN") pass(1)
+    want("Bandage", TIP .. "/stopmacro [channeling]\n/use [@player] item:8544", "on cooldown: falls back to bandage")
+    status(tWrap, "Any time: Best bandage: Mageweave Bandage (5)", "status on cooldown")
+    pass(185) pass(1)
+    want("Bandage", TIP .. "/stopmacro [channeling]\n/castsequence [@player] reset=180 Rapid Regeneration, item:8544", "cooldown over: Rapid Regeneration is back")
+    spellCDs[1260270] = nil
+
+    -- Unchecking Use Rapid Regeneration switches to plain bandage and plays a sound.
+    sounds = 0 local rc = tWrap.settings[2].check
+    rc.scripts.OnClick(rc) pass(1)
+    check(CanteenDB.rapidRegen == false and rc.checked == false and sounds == 1, "unchecked Rapid Regeneration")
+    want("Bandage", TIP .. "/stopmacro [channeling]\n/use [@player] item:8544", "Rapid Regeneration turned off")
+    lines = {} tWrap.info.scripts.OnEnter(tWrap.info) tWrap.info.scripts.OnLeave(tWrap.info)
+    check(table.concat(lines, " "):find("Bandages: the strongest goes first.", 1, true), "plain (i) tip when unchecked: " .. table.concat(lines, " "))
+    rc.scripts.OnClick(rc) pass(1)
+    want("Bandage", TIP .. "/stopmacro [channeling]\n/castsequence [@player] reset=180 Rapid Regeneration, item:8544", "Rapid Regeneration turned back on")
+end
+
 realPrint(("%d checks: %s"):format(checks, fails == 0 and "ALL PASSED" or fails .. " FAILED"))
 os.exit(fails == 0 and 0 or 1)
