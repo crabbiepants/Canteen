@@ -4,9 +4,9 @@ Last updated December 27, 2026. Keep this current: when something here is done o
 
 ## Where things stand
 
-- **1.3** is released on CurseForge (`Canteen-v1.3-forever.zip`): adds Troll Rapid Regeneration on the Bandage button, renames macros to `HP (Canteen)` / `MP (Canteen)` / `Band (Canteen)` in place, and fixes the `?` flicker while channeling.
+- **1.4** is releasing to CurseForge (`Canteen-v1.4-forever.zip`): adds optional `Eat and Stealth` / `Eat and Prowl in Cat Form` with red alert text for Rogues and Druids, removes the inline icon from Options > AddOns, and cleans up internal scoping and caching.
 - **GitHub** (`crabbiepants/Canteen`) is public with branch protection on `main` (no force pushes, no deleting, linear history).
-- **The CurseForge page** is **public** and updated for 1.3 from [curseforge-page.md](curseforge-page.md).
+- **The CurseForge page** is **public** and updated for 1.4 from [curseforge-page.md](curseforge-page.md).
 - **The upload to CurseForge** ran for real on `v1.1`, `v1.2`, and `v1.3` and succeeded. See [releasing.md](releasing.md).
 
 ## Planned

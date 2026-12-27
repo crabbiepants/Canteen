@@ -38,6 +38,7 @@ To install it by hand, put `Canteen.lua`, `Canteen.toc` and `Logo.tga` in `World
 
 - Rather save your potions? Under **Use in combat**, pick **Healthstone only** for Health, or **Nothing** for either one.
 - Bandages go on you, or on the friend under your mouse if you prefer. Trolls use **Rapid Regeneration** first when it's ready (with a checkbox to turn it off if you'd rather save it). Pressing again while channeling doesn't cancel or restart it.
+- Rogues and Druids can turn on **Eat and Stealth** or **Eat and Prowl in Cat Form** under **Health** (off by default) to eat and stealth on one press. Pressing again while hidden is ignored so double-tapping won't break stealth.
 
 Here they are in the middle of a fight. Mana and Health have switched to potions on their own:
 
@@ -117,7 +118,7 @@ I like simple addons that do one thing and do it well. A lot of the ones I tried
 - Use your healthstone or mana gem from the Canteen button. Using it from a separate button won't move Canteen on to your potion during that fight. If you'd rather keep a separate button, turn it off on the **Don't Use** tab.
 - Needs three free spots in your General macros (doesn't touch character-specific macros).
 - No extra libraries or dependencies to install.
-- I play a druid, so if you play a mage (mana gems) or a troll (Rapid Regeneration), let me know how they feel.
+- I play a druid, so if you play a mage (mana gems), a rogue (Eat and Stealth), or a troll (Rapid Regeneration), let me know how they feel.
 
 ## Something's off?
 

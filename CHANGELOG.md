@@ -1,5 +1,5 @@
-## 1.3
+## 1.4
 
-- Trolls now use Rapid Regeneration before bandages on the Bandage button when it's ready (even with no bandages in your bags), with a Troll-only checkbox under Bandage to turn it off if you'd rather save it. When **Use on** is set to **Friend under mouse**, hovering a friend still bandages them.
-- Renamed the three macros to `HP (Canteen)`, `MP (Canteen)`, and `Band (Canteen)` so they're easier to tell apart on action bars. Existing `Canteen Health`, `Canteen Mana`, and `Canteen Bandage` macros are renamed in place automatically, keeping your bar slots and keybinds intact.
-- Fixed the Bandage button briefly showing a `?` icon while channeling a bandage or Rapid Regeneration. Pressing it again while channeling still won't cancel or restart the channel.
+- Rogues and Druids now have an optional checkbox under **Health** (`Eat and Stealth` for Rogues, `Eat and Prowl in Cat Form` for Druids, off by default) to eat and enter Stealth or Prowl on one press. Pressing the button again while already hidden is ignored with a red alert (`Canteen: ignored so Stealth/Prowl won't break.`) so double-tapping won't waste food or break stealth.
+- Removed the inline icon next to Canteen in the Options > AddOns list so it matches other addons cleanly.
+- Under-the-hood cleanup and efficiency improvements (less redundant work during bag updates, fewer events for non-Trolls, cached spell and form lookups, and cleaner internal scoping).

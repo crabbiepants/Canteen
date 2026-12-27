@@ -1,4 +1,4 @@
-<!-- The text for Canteen's CurseForge page, live for 1.3. It's the readme without the GitHub parts, so change both together. How to put it up is in releasing.md. -->
+<!-- The text for Canteen's CurseForge page, live for 1.4. It's the readme without the GitHub parts, so change both together. How to put it up is in releasing.md. -->
 
 **Need health? Hit one button. Need mana? Hit the other.** You don't have to think about it.
 
@@ -8,7 +8,7 @@ Canteen keeps three auto-updating macros pointed at the best consumables in your
 
 ## The buttons
 
-- **Health:** your best food. In combat, your healthstone, then a healing potion.
+- **Health:** your best food. In combat, your healthstone, then a healing potion. Rogues and Druids also get an optional **Eat and Stealth** / **Eat and Prowl in Cat Form** checkbox (off by default) to eat and stealth on one press without double-tapping breaking it.
 - **Mana:** your best water. In combat, a mana potion. Mages use their mana gem first.
 - **Bandage:** your best bandage, on you or on the friend under your mouse. Trolls use **Rapid Regeneration** first when it's ready (with a checkbox to turn it off if you'd rather save it). Pressing again while channeling doesn't cancel or restart it.
 
@@ -75,6 +75,6 @@ I like simple addons that do one thing and do it well. A lot of the ones I tried
 - Use your healthstone or mana gem from the Canteen button. Using it from a separate button won't move Canteen on to your potion during that fight. If you'd rather keep a separate button, turn it off on the **Don't Use** tab.
 - Needs three free spots in your General macros (doesn't touch character-specific macros).
 - No extra libraries or dependencies to install.
-- I play a druid, so if you play a mage (mana gems) or a troll (Rapid Regeneration), let me know how they feel.
+- I play a druid, so if you play a mage (mana gems), a rogue (Eat and Stealth), or a troll (Rapid Regeneration), let me know how they feel.
 - If something's off, leave a comment with your class, level and what you pressed. "It's broken" is harder to fix.
 - Open source under the MIT license.
