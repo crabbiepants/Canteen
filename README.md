@@ -114,7 +114,7 @@ I like simple addons that do one thing and do it well. A lot of the ones I tried
 ## Good to know
 
 - Canteen is made for WoW Forever, and only works in English.
-- The game doesn't let macros change in combat. If something runs out mid-fight, the button moves on when the fight ends.
+- The game doesn't let macros change in combat. If something runs out or comes off cooldown mid-fight (like a healthstone or Rapid Regeneration), the button updates when the fight ends. For example, if your healthstone comes off cooldown during a fight, the macro can't know that and will use a potion instead because the healthstone wasn't ready when the fight started.
 - Use your healthstone or mana gem from the Canteen button. Using it from a separate button won't move Canteen on to your potion during that fight. If you'd rather keep a separate button, turn it off on the **Don't Use** tab.
 - Needs three free spots in your General macros (doesn't touch character-specific macros).
 - No extra libraries or dependencies to install.
