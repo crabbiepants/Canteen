@@ -1,0 +1,15 @@
+{
+  "lockfileVersion": 2,
+  "configVersion": 1,
+  "workspaces": {
+    "": {
+      "name": "canteen-addon",
+      "devDependencies": {
+        "addonsim": "link:addonsim",
+      },
+    },
+  },
+  "packages": {
+    "addonsim": ["addonsim@link:addonsim", { "bin": { "addonsim": "./src/cli/main.ts" } }],
+  }
+}

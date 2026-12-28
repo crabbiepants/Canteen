@@ -84,8 +84,27 @@ lua tests/canteen.lua MAGE
 
 - Every fix or new behavior gets a check in `tests/canteen.lua`.
 - The tests use a pretend WoW, so passing doesn't prove it works in the game. Say what still needs trying there.
+- AddonSim is the standard client simulator for addon development and testing here. Do not use `wow-ui-sim`; leave its source repository and local clone untouched.
+- Add or update an AddonSim scenario in `sim/scenarios` for addon behavior that needs the Forever interface or client APIs. Run `bun addonsim test` and `bun addonsim check`; use `bun addonsim run <scenario>` while working and inspect the UI with `bun addonsim ui` or `bun addonsim shot` when needed. Review any stand-ins reported by `check` and try those paths in the game. These complement the Lua tests and don't replace checks in the game.
 - After changing how something looks, and before every release, check the pictures with the `update-pictures` skill.
 - After making addon changes and passing both tests, always copy `Canteen.lua`, `Canteen.toc`, `LICENSE.txt` and `Logo.tga` into the local WoW `_forever_/Interface/AddOns/Canteen` folder (including after version bumps in `Canteen.toc`).
+
+### AddonSim setup
+
+AddonSim comes from `https://github.com/crabbiepants/wow-client-sim`. Use an existing checkout, or clone it, then link it to Canteen:
+
+```
+# Only if a checkout isn't already present:
+git clone https://github.com/crabbiepants/wow-client-sim.git /path/to/wow-client-sim
+cd /path/to/wow-client-sim
+bun install
+bun link
+cd /path/to/Canteen
+bun link addonsim --save
+bun install
+```
+
+`sim/addons/Canteen` links to the addon's files at the repository root so AddonSim loads it under the correct name. Don't run `bun addonsim init` at the repository root: it would use the worktree directory name as the addon's name.
 
 On Windows, `tools\install.ps1` runs both and, if they pass, copies the addon into the game. On macOS, copy those four files to `/Applications/World of Warcraft/_forever_/Interface/AddOns/Canteen`. Then type `/reload`. Changes to `Canteen.toc` or `Logo.tga` need a game restart.
 

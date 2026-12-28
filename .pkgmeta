@@ -7,8 +7,13 @@ manual-changelog:
 ignore:
   - docs
   - images
+  - sim
   - tests
   - tools
+  - addonsim.config.ts
+  - package.json
+  - bun.lock
+  - node_modules
   - AGENTS.md
   - CHANGELOG.md
   - CLAUDE.md
