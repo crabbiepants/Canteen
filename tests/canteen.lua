@@ -157,7 +157,7 @@ local function widget(kind)
         SetupMenu = function(s, f) s.menu = f s:GenerateMenu() end, GenerateMenu = function(s) s.radios, s.tips, s.text = {}, {}, nil s.menu(s, { CreateRadio = function(_, text, is, set)
             s.radios[text] = set if is() then assert(not s.text, "two chosen") s.text = text end return { SetTooltip = function(_, f) s.tips[text] = f end } end }) end,
         SetTexture = function(s, v) s.texture = v end,
-        SetEnabled = function(s, v) assert(type(v) == "boolean") s.enabled = v end,
+        SetEnabled = function(s, v) assert(type(v) == "boolean") s.enabled = v end, GetParent = function(s) return s.madeIn end,
         GetFrameLevel = function() return 1 end, GetRight = function(s) return s.right or 500 end, GetLeft = function(s) return s.left or 0 end, IsShown = function(s) return s.shown end, GetStringWidth = function() return 80 end, GetStringHeight = function(s) return 12 + 22 * select(2, s.text:gsub("\n", "")) end, SetSize = function(s, x, y) s.size = { x, y } end,
         Show = function(s) s.shown = true if s.scripts.OnShow then s.scripts.OnShow(s) end end,
         Hide = function(s) s.shown = false if s.scripts.OnHide then s.scripts.OnHide(s) end end, SetScript = function(s, n, f) s.scripts[n] = f end,
@@ -742,7 +742,9 @@ bars = {} fire("ACTIONBAR_SLOT_CHANGED", 30) pass(0) check(eatS.hint.shown, "bac
 
 -- Telling you the bar button changed.
 local saidBefore = #said
-for i = 1, 12 do _G["MultiBarRightButton" .. i] = widget() _G["ActionButton" .. i] = widget() _G["ActionButton" .. i].action = 72 + i end
+local actionParent, multiParent = widget(), widget()
+for i = 1, 12 do _G["MultiBarRightButton" .. i] = widget() _G["MultiBarRightButton" .. i].madeIn = multiParent
+    _G["ActionButton" .. i] = widget() _G["ActionButton" .. i].madeIn = actionParent _G["ActionButton" .. i].action = 72 + i end
 local function lit() local n = 0 for _, w in ipairs(widgets) do if w.lit_now and w ~= eatS.hint and w ~= drinkS.hint and w ~= wrapS.hint then n = n + 1 end end return n end
 local function set(_, setting, value) pick(setting, value) pass(0) end -- without waiting for the note to go away
 bag = { { 1710, 5 }, { 5512, 1 }, { 4594, 5 }, { 1708, 5 }, { 3827, 5 }, { 8544, 5 } } fire("BAG_UPDATE_DELAYED") pass(10)
@@ -750,6 +752,9 @@ click("eatFight", "healing") click("healWith", "stone-potion") pass(10)
 bars = {} set(eatS, "healWith", "stone") check(eatS.note.text == "" and lit() == 0, "not on a bar: nothing to say")
 bars = { [30] = "HP (Canteen)", [31] = "MP (Canteen)" }
 set(eatS, "healWith", "stone-potion") check(eatS.note.text:find("Bar button updated", 1, true) and lit() == 1, "says so and glows " .. lit())
+for _, w in ipairs(widgets) do
+    if w.lit_now and w.at and w.at[2] then check(w.madeIn == w.at[2].madeIn, "the glow follows its action bar's visibility and alpha") end
+end
 check((drinkS.note.text or "") == "", "only the one that changed")
 pass(4) check(eatS.note.text == "" and lit() == 0, "then stops")
 set(eatS, "healWith", "stone") pass(2) set(eatS, "healWith", "stone-potion") pass(2) check(eatS.note.text ~= "", "a second change starts the fade over") pass(2) check(eatS.note.text == "", "then it fades")
@@ -780,6 +785,9 @@ do -- shining when buff food is next
     click("eatFight", "healing") click("healWith", "stone-potion") bars = { [30] = "HP (Canteen)", [31] = "MP (Canteen)" } aura(false) bags(4594, 3729) pass(5)
     CanteenDB.buffFood = "always" fire("PLAYER_LOGIN") pass(5) check(lit() == 0, "only for the setting that goes by Well Fed")
     click("buffFood", "unfed") pass(5) want("Health", buff, "buff food is next") check(lit() == 1, "so it shines: " .. lit()) pass(60) check(lit() == 1, "and keeps shining")
+    for _, w in ipairs(widgets) do
+        if w.lit_now and w.at and w.at[2] then check(w.madeIn == w.at[2].madeIn, "the persistent shine follows its action bar's visibility and alpha") end
+    end
     aura(true) check(lit() == 0, "stops once Well Fed") want("Health", plain, "plain food") aura(false) check(lit() == 1, "again when it wears off")
     aura(now + 900) check(lit() == 0, "15 minutes of it") pass(865) check(lit() == 0, "not with over 30 seconds left") want("Health", plain, "still plain food")
     pass(8) check(lit() == 1, "under 30 seconds left") want("Health", buff, "and buff food is next again")

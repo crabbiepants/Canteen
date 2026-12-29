@@ -1412,8 +1412,13 @@ do
 
     local glows = {}
 
+    local function glowParent(button)
+        local ok, parent = pcall(button.GetParent, button)
+        return ok and parent or UIParent
+    end
+
     local function fitGlow(frame, button)
-        local size = button:GetWidth() * button:GetEffectiveScale() / UIParent:GetEffectiveScale() * GLOW_SIZE
+        local size = button:GetWidth() * button:GetEffectiveScale() / frame:GetEffectiveScale() * GLOW_SIZE
         frame:SetSize(size, size)
     end
 
@@ -1421,7 +1426,7 @@ do
     function glow(button)
         local frame = glows[button]
         if not frame then
-            frame = newGlow(UIParent, button, { 0.2, 1, 0.2 }, 0.2, 1, 0.35)
+            frame = newGlow(glowParent(button), button, { 0.2, 1, 0.2 }, 0.2, 1, 0.35)
             frame:SetFrameStrata("HIGH")
             glows[button] = frame
         end
@@ -1463,7 +1468,7 @@ do
         local food = plan.health and plan.health.lines[1].item
         if food and food.fed and db.buffFood == "unfed" and not off and not InCombatLockdown() then
             onBars(MACROS.health, function(button)
-                local frame = shining[button] or newGlow(UIParent, button, { 1, 0.82, 0.2 }, 0.25, 1, 0.8)
+                local frame = shining[button] or newGlow(glowParent(button), button, { 1, 0.82, 0.2 }, 0.25, 1, 0.8)
                 shining[button], on[button] = frame, true
                 fitGlow(frame, button)
                 frame:SetFrameStrata(button:GetFrameStrata()) -- so your bags still go over it

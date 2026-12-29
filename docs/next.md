@@ -26,6 +26,7 @@ The tests pass for these, but nobody has looked:
 - Canteen's page in Options > AddOns
 - Anything in a real battleground
 - Mana gems, on a real mage
+- Canteen's temporary and persistent action-bar glows staying hidden when Fishing Companion fades the interface
 
 ## Ideas without an answer
 
