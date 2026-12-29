@@ -8,6 +8,7 @@ It does one thing and does it well. Setup is: drag three icons to your bars. Kee
 
 Everything you need is in this repo, whatever tool or computer you're on. Don't leave anything important only in a chat.
 
+- The globally installed `wow-addons` plugin is authoritative for cross-addon testing, release and Git policy. These local files add Canteen-specific details and must not contradict it. If the two disagree, follow the plugin and update this file in the same change.
 - [docs/next.md](docs/next.md): where things stand, what's planned, and what hasn't been tried in the game. Read it first, and keep it current.
 - [docs/decisions.md](docs/decisions.md): what was decided and why, and what was left out. Check it before suggesting a feature, and add new decisions.
 - [docs/releasing.md](docs/releasing.md): how a version gets from GitHub to CurseForge.
@@ -84,7 +85,10 @@ lua tests/canteen.lua MAGE
 
 - Every fix or new behavior gets a check in `tests/canteen.lua`.
 - The tests use a pretend WoW, so passing doesn't prove it works in the game. Say what still needs trying there.
-- GitHub Actions loads Canteen and runs `tests/smoke.lua` with the pinned `osso/wow-ui-sim@v0.1.43` action. Add `wow-ui-sim` tests beside that smoke test only when they need the Forever client APIs; keep the standalone Lua tests for behavior covered by the pretend WoW.
+- `tests/load.lua` is the `wow-ui-sim` client-level smoke test. Simulator behavior tests belong under `tests/*.lua` and should cover TOC loading, addon globals, slash commands, frames, events and SavedVariables that the standalone Lua harness cannot cover.
+- `.github/workflows/wow-ui-sim.yml` calls the standard pinned test workflow from `crabbiepants/wow-addons-plugin`. Keep it thin and pass `addon: Canteen`.
+- The ordinary published `wow-ui-sim` build is Retail unless its profile is explicitly identified as `wowforever`. Do not claim a Retail run proves WoW Forever compatibility. Keep a final live Forever check for client-specific APIs, combat/protection, assets and edge cases.
+- A `bun run test` or `bun run test:lua` run executes both standalone Lua checks. Simulator tests are run by CI; if Docker and the matching pinned image are available locally, `run-tests Canteen` may be used as an additional smoke check.
 - After changing how something looks, and before every release, check the pictures with the `update-pictures` skill.
 - After making addon changes and passing both tests, always copy `Canteen.lua`, `Canteen.toc`, `LICENSE.txt` and `Logo.tga` into the local WoW `_forever_/Interface/AddOns/Canteen` folder (including after version bumps in `Canteen.toc`).
 

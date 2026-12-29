@@ -126,14 +126,18 @@ I like simple addons that do one thing and do it well. A lot of the ones I tried
 
 ## For developers
 
-The addon is one file, `Canteen.lua`. The Lua tests run it against a pretend WoW. From the main folder:
+The addon is one file, `Canteen.lua`. The standalone Lua tests run it against a pretend WoW. From the main folder:
 
 ```
 lua tests/canteen.lua
 lua tests/canteen.lua MAGE
 ```
 
-GitHub Actions also runs the `tests/smoke.lua` load check through `osso/wow-ui-sim@v0.1.43`. These checks don't replace trying changes in the game.
+The globally installed `wow-addons` plugin is authoritative for cross-addon testing, release and Git policy. This README and the local project docs add Canteen-specific details and must not contradict that ruleset.
+
+`bun run test` runs the same two checks through the package script. `tests/load.lua` is a client-level `wow-ui-sim` smoke test, run in CI through the standard reusable workflow from `crabbiepants/wow-addons-plugin`. Keep the Lua tests: simulator smoke coverage does not replace them or trying changes in the game.
+
+The default published simulator image is Retail unless its profile is explicitly marked `wowforever`. A Retail smoke pass is not proof that Forever-specific APIs or behavior work. Keep a final live WoW Forever check for those paths. See [AGENTS.md](AGENTS.md) for the full policy and sync rules.
 
 ## License
 

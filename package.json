@@ -1,0 +1,8 @@
+{
+  "name": "canteen-addon",
+  "private": true,
+  "scripts": {
+    "test": "bun run test:lua",
+    "test:lua": "lua tests/canteen.lua && lua tests/canteen.lua MAGE"
+  }
+}

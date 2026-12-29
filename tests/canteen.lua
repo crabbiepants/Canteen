@@ -1,6 +1,6 @@
 -- Runs Canteen against a pretend WoW. Reads the real addon, writes nothing.
--- run-tests discovers every Lua file here; smoke.lua covers that runner.
-if __addon_tests then return end
+-- wow-ui-sim runs every Lua file in tests/ as a TestFramework suite, not as a standalone program.
+if type(__addon_tests) == "table" and type(test) == "function" then return end
 
 local FILE = "Canteen.lua" -- run this from the main folder: lua tests/canteen.lua, then again with MAGE
 local fails, checks = 0, 0

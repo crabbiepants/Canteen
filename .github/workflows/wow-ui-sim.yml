@@ -1,0 +1,11 @@
+name: WoW UI simulator tests
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  tests:
+    uses: crabbiepants/wow-addons-plugin/.github/workflows/wow-ui-sim.yml@main
+    with:
+      addon: Canteen
