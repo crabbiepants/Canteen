@@ -1,0 +1,21 @@
+name: Test
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Run in wow-ui-sim
+        uses: osso/wow-ui-sim@v0.1.43
+        with:
+          addon: Canteen
+          image-tag: 0.1.43

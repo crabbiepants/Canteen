@@ -1,4 +1,7 @@
 -- Runs Canteen against a pretend WoW. Reads the real addon, writes nothing.
+-- run-tests discovers every Lua file here; smoke.lua covers that runner.
+if __addon_tests then return end
+
 local FILE = "Canteen.lua" -- run this from the main folder: lua tests/canteen.lua, then again with MAGE
 local fails, checks = 0, 0
 local realPrint, said = print, {}
