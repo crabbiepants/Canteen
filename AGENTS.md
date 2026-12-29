@@ -8,7 +8,7 @@ It does one thing and does it well. Setup is: drag three icons to your bars. Kee
 
 Everything you need is in this repo, whatever tool or computer you're on. Don't leave anything important only in a chat.
 
-- The globally installed `wow-addons` plugin is authoritative for cross-addon testing, release and Git policy. These local files add Canteen-specific details and must not contradict it. If the two disagree, follow the plugin and update this file in the same change.
+- The globally installed `wow-addons` plugin rules in `crabbiepants/wow-addons-plugin/rules/AGENTS.md` are authoritative for cross-addon testing, release and Git policy. These local files add Canteen-specific details and must not contradict it. If the two disagree, follow the plugin and update this file in the same change.
 - [docs/next.md](docs/next.md): where things stand, what's planned, and what hasn't been tried in the game. Read it first, and keep it current.
 - [docs/decisions.md](docs/decisions.md): what was decided and why, and what was left out. Check it before suggesting a feature, and add new decisions.
 - [docs/releasing.md](docs/releasing.md): how a version gets from GitHub to CurseForge.
