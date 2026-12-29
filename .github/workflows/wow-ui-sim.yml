@@ -7,6 +7,11 @@ on:
 
 jobs:
   tests:
-    uses: crabbiepants/wow-addons-plugin/.github/workflows/wow-ui-sim.yml@main
-    with:
-      addon: Canteen
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # The private shared ruleset cannot be called from this public repository.
+      - uses: osso/wow-ui-sim@v0.1.43
+        with:
+          addon: Canteen
+          image-tag: 0.1.43
