@@ -1,7 +1,0 @@
-{
-  "name": "canteen-addon",
-  "private": true,
-  "devDependencies": {
-    "addonsim": "link:addonsim"
-  }
-}

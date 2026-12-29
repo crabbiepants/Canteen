@@ -126,16 +126,14 @@ I like simple addons that do one thing and do it well. A lot of the ones I tried
 
 ## For developers
 
-The addon is one file, `Canteen.lua`. The Lua tests run it against a pretend WoW; AddonSim scenarios run it with Forever's interface and client APIs. From the main folder:
+The addon is one file, `Canteen.lua`. The Lua tests run it against a pretend WoW. From the main folder:
 
 ```
 lua tests/canteen.lua
 lua tests/canteen.lua MAGE
-bun addonsim test
-bun addonsim check
 ```
 
-AddonSim uses a checkout of [wow-client-sim](https://github.com/crabbiepants/wow-client-sim); see [AGENTS.md](AGENTS.md) for one-time setup and testing guidance. Keep the Lua tests: simulator scenarios don't replace them or trying changes in the game.
+GitHub Actions also runs the `tests/smoke.lua` load check through `osso/wow-ui-sim@v0.1.43`. These checks don't replace trying changes in the game.
 
 ## License
 

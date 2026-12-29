@@ -1,6 +1,4 @@
 *.zip
 *.bak
-node_modules/
-sim/scenarios/.timings.json
 Thumbs.db
 desktop.ini
