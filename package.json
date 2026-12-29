@@ -3,6 +3,7 @@
   "private": true,
   "scripts": {
     "test": "bun run test:lua",
-    "test:lua": "lua tests/canteen.lua && lua tests/canteen.lua MAGE"
+    "test:lua": "lua tests/canteen.lua && lua tests/canteen.lua MAGE",
+    "test:sim": "docker run --rm --platform linux/amd64 -v \"$PWD:/app/Interface/AddOns/Canteen\" ghcr.io/osso/wow-ui-sim:0.1.43 run-tests Canteen"
   }
 }
