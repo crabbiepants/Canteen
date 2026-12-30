@@ -1,0 +1,152 @@
+name: Gemini PR Review
+
+on:
+  pull_request:
+    types: [opened, reopened, ready_for_review]
+  issue_comment:
+    types: [created]
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: "Pull request number to review"
+        required: true
+        type: string
+      additional_context:
+        description: "Optional extra instructions for the reviewer"
+        required: false
+        type: string
+
+concurrency:
+  group: gemini-review-${{ github.event.pull_request.number || github.event.issue.number || inputs.pr_number }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  review:
+    if: >-
+      (
+        github.event_name == 'pull_request' &&
+        github.event.pull_request.head.repo.fork == false &&
+        github.event.pull_request.draft == false
+      ) || (
+        github.event_name == 'issue_comment' &&
+        github.event.issue.pull_request != null &&
+        contains(github.event.comment.body, '@gemini-cli /review') &&
+        (
+          github.event.comment.author_association == 'OWNER' ||
+          github.event.comment.author_association == 'MEMBER' ||
+          github.event.comment.author_association == 'COLLABORATOR'
+        )
+      ) || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    steps:
+      - name: Check GEMINI_API_KEY
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          if [ -z "$GEMINI_API_KEY" ]; then
+            echo "::error::The GEMINI_API_KEY secret is missing. Add it under Settings > Secrets and variables > Actions."
+            exit 1
+          fi
+
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Prepare review context
+        id: context
+        env:
+          REPOSITORY: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number || github.event.issue.number || inputs.pr_number }}
+          COMMENT_BODY: ${{ github.event.comment.body }}
+          INPUT_CONTEXT: ${{ inputs.additional_context }}
+        run: |
+          set -euo pipefail
+          extra="${INPUT_CONTEXT}"
+          if [ -n "${COMMENT_BODY}" ]; then
+            extra="${COMMENT_BODY#*@gemini-cli /review}"
+          fi
+          base_context="Review this WoW Forever (Interface 16001, Lua 5.1) addon PR holistically. Check:
+          1. Lua 5.1 constraints (200-local main-chunk limit, no unintended globals, no PCRE patterns like (?:...), no cond and a or b bugs when a can be nil/false).
+          2. WoW Forever safety (InCombatLockdown() before macro or protected changes, issecretvalue guards, never mutate Blizzard action buttons directly, 255-char macro length limit, UI layout across class/race variants).
+          3. Efficiency and allocations (unnecessary repeated scans or table copies, per-call closures in hot paths, unconditional cache invalidation on state-change events, class/race/feature-gated event registration).
+          4. Architecture and DRY (keep changes simple and minimal, flag duplicated helpers, dead code, stale migrations, shadowed locals, and missing regression tests in tests/canteen.lua).
+          5. Keep feedback concise, plain, and focused on real issues or clear improvements."
+          if [ -n "${extra//[[:space:]]/}" ]; then
+            additional_context="${base_context}"$'\n\n'"Additional request instructions: ${extra}"
+          else
+            additional_context="${base_context}"
+          fi
+
+          mkdir -p .gemini
+          jq -n \
+            --arg repo "${REPOSITORY}" \
+            --arg pr "${PR_NUMBER}" \
+            --arg context "${additional_context}" \
+            '{repository: $repo, pull_request_number: $pr, additional_context: $context}' > .gemini/context.json
+
+          {
+            echo "pr_number=${PR_NUMBER}"
+            echo "additional_context<<EOF_GEMINI_CTX"
+            echo "${additional_context}"
+            echo "EOF_GEMINI_CTX"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Run Gemini pull request review
+        uses: google-github-actions/run-gemini-cli@f77273f4c914e4bf38440cf36a0369cb64a37489 # v0.1.22
+        env:
+          GEMINI_CLI_TRUST_WORKSPACE: "true"
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          REPOSITORY: ${{ github.repository }}
+          PULL_REQUEST_NUMBER: ${{ steps.context.outputs.pr_number }}
+          ADDITIONAL_CONTEXT: ${{ steps.context.outputs.additional_context }}
+        with:
+          gemini_api_key: ${{ secrets.GEMINI_API_KEY }}
+          gemini_model: ${{ vars.GEMINI_MODEL }}
+          workflow_name: gemini-review
+          github_pr_number: ${{ steps.context.outputs.pr_number }}
+          settings: |-
+            {
+              "model": {
+                "maxSessionTurns": 25
+              },
+              "mcpServers": {
+                "github": {
+                  "command": "docker",
+                  "args": [
+                    "run",
+                    "-i",
+                    "--rm",
+                    "-e",
+                    "GITHUB_PERSONAL_ACCESS_TOKEN",
+                    "ghcr.io/github/github-mcp-server:v0.27.0"
+                  ],
+                  "includeTools": [
+                    "add_comment_to_pending_review",
+                    "pull_request_read",
+                    "pull_request_review_write"
+                  ],
+                  "env": {
+                    "GITHUB_PERSONAL_ACCESS_TOKEN": "${GITHUB_TOKEN}"
+                  }
+                }
+              },
+              "tools": {
+                "core": []
+              }
+            }
+          extensions: |
+            [
+              "https://github.com/gemini-cli-extensions/code-review"
+            ]
+          prompt: "/pr-code-review"
