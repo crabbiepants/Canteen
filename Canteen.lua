@@ -41,6 +41,7 @@ local IS_TROLL = RACE == "Troll" -- trolls have Rapid Regeneration
 local IS_NIGHT_ELF = RACE == "NightElf"
 local HAS_CLASS_HIDE, HAS_SHADOWMELD = IS_ROGUE or IS_DRUID, IS_NIGHT_ELF
 local HAS_HIDE, HAS_OVERLAP_HIDE = HAS_CLASS_HIDE or HAS_SHADOWMELD, HAS_CLASS_HIDE and HAS_SHADOWMELD
+local HAS_MANA_HIDE = HAS_HIDE and CLASS ~= "ROGUE" and CLASS ~= "WARRIOR"
 local RAPID_REGEN = "Rapid Regeneration"
 local CLASS_HIDE = IS_ROGUE and "Stealth" or IS_DRUID and "Prowl" or nil
 
@@ -629,6 +630,7 @@ end
 local stealthEatLines, warnStealth, clearStealth, onStealthCooldown
 if HAS_HIDE then
     local hideInfo, catSlot, lastCast = {}, nil, {}
+    local hideWaitAt, hideWaitId = nil, 0
     local HIDE_NAMES = { shadowmeld = "Shadowmeld", class = CLASS_HIDE }
     local CAT_FORM = "Cat Form"
 
@@ -650,14 +652,11 @@ if HAS_HIDE then
 
     local function knownHide(key)
         local name = HIDE_NAMES[key]
-        if not name or hideInfo[key] == false or not C_Spell.GetSpellInfo
-            or not C_SpellBook or not C_SpellBook.IsSpellKnown then return nil end
+        if not name or not C_Spell.GetSpellInfo or not C_SpellBook or not C_SpellBook.IsSpellKnown then return nil end
         local info = hideInfo[key] or C_Spell.GetSpellInfo(name)
-        if not info or not C_SpellBook.IsSpellKnown(info.spellID) then
-            hideInfo[key] = false
-            return nil
-        end
+        if not info then return nil end
         hideInfo[key] = info
+        if not C_SpellBook.IsSpellKnown(info.spellID) then return nil end
         return info
     end
 
@@ -687,31 +686,59 @@ if HAS_HIDE then
 
         local slot = class and catFormSlot() or nil
         if not slot then
-            return shadow and "/cast [nocombat] !Shadowmeld" or nil
+            return shadow and ("/cast [nocombat] !%s"):format(shadow.name) or nil
         end
-        if not shadow then return ("/cast [nocombat,form:%d] !Prowl"):format(slot) end
+        if not shadow then return ("/cast [nocombat,form:%d] !%s"):format(slot, class.name) end
 
         local catAction = preferredHide(priority)
-        if catAction == shadow then return "/cast [nocombat] !Shadowmeld" end
-        local cat = ("/cast [nocombat,form:%d] !Prowl"):format(slot)
+        if catAction == shadow then return ("/cast [nocombat] !%s"):format(shadow.name) end
+        local cat = ("/cast [nocombat,form:%d] !%s"):format(slot, class.name)
         if spellCooldownLeft(shadow.spellID) == 0 then
-            return cat .. ("\n/cast [nocombat,noform:%d] !Shadowmeld"):format(slot)
+            return cat .. ("\n/cast [nocombat,noform:%d] !%s"):format(slot, shadow.name)
         end
         return cat
+    end
+
+    -- WoW doesn't fire SPELL_UPDATE_COOLDOWN when a cooldown finishes, so wake up once the soonest one is ready.
+    local function scheduleHideCooldown()
+        if not HAS_OVERLAP_HIDE then return end
+        local soonest
+        for _, key in ipairs({ "shadowmeld", "class" }) do
+            local info = knownHide(key)
+            if info then
+                local wait = spellCooldownLeft(info.spellID)
+                if wait > 0 and (not soonest or wait < soonest) then soonest = wait end
+            end
+        end
+        if not soonest then return end
+        local readyAt = GetTime() + soonest + 0.5
+        if hideWaitAt and hideWaitAt <= readyAt then return end
+        hideWaitAt, hideWaitId = readyAt, hideWaitId + 1
+        local id = hideWaitId
+        C_Timer.After(soonest + 0.5, function()
+            if hideWaitId ~= id then return end
+            hideWaitAt = nil
+            if db and (db.stealthEat or HAS_MANA_HIDE and db.stealthDrink) then queue() end
+        end)
     end
 
     function clearStealth()
         hideInfo, catSlot, lastCast = {}, nil, {}
     end
 
-    -- Out-of-combat hide lines for HP (Canteen). Always ignore presses while hidden so double-tapping won't break it.
+    -- Out-of-combat hide lines for HP and MP (Canteen). Always ignore presses while hidden so double-tapping won't break it.
     function stealthEatLines(hasFood, drink)
-        local enabled = drink and db.stealthDrink or not drink and db.stealthEat
+        local slot = drink and "drink" or "eat"
+        local enabled = drink and (HAS_MANA_HIDE and db.stealthDrink) or not drink and db.stealthEat
         local priority = drink and db.stealthDrinkPriority or not drink and db.stealthPriority
-        if not hasFood or not enabled or not C_Spell.GetSpellInfo or not C_SpellBook then return nil, nil end
+        if not hasFood or not enabled or not C_Spell.GetSpellInfo or not C_SpellBook then
+            lastCast[slot] = false
+            return nil, nil
+        end
         local cast = hideCastLines(priority)
-        lastCast[drink and "drink" or "eat"] = cast
+        lastCast[slot] = cast or false
         if not cast then return nil, nil end
+        scheduleHideCooldown()
         local cond = IS_DRUID and not HAS_SHADOWMELD and knownHide("class") and catFormSlot()
             and ("nocombat,form:" .. catFormSlot() .. ",stealth") or "nocombat,stealth"
         return ("/canteen stealth\n/stopmacro [%s]"):format(cond), cast
@@ -746,9 +773,16 @@ if HAS_HIDE then
     end
 
     function onStealthCooldown()
-        if not HAS_OVERLAP_HIDE or not db or not (db.stealthEat or db.stealthDrink) or InCombatLockdown() then return end
-        if db.stealthEat and hideCastLines(db.stealthPriority) ~= lastCast.eat
-            or db.stealthDrink and hideCastLines(db.stealthDrinkPriority) ~= lastCast.drink then queue() end
+        if not HAS_OVERLAP_HIDE or not db or not (db.stealthEat or HAS_MANA_HIDE and db.stealthDrink) or InCombatLockdown() then return end
+        local eatActive = db.stealthEat and lastCast.eat
+        local drinkActive = HAS_MANA_HIDE and db.stealthDrink and lastCast.drink
+        if not eatActive and not drinkActive then return end
+        if eatActive and hideCastLines(db.stealthPriority) ~= lastCast.eat
+            or drinkActive and hideCastLines(db.stealthDrinkPriority) ~= lastCast.drink then
+            queue()
+        else
+            scheduleHideCooldown()
+        end
     end
 end
 
@@ -1354,7 +1388,7 @@ do
     local SMALL_NOTE = " A small stack (5 or fewer) within 15% of the best goes first, to free a bag slot."
 
     local function stealthOrder(drink)
-        local enabled = drink and db.stealthDrink or not drink and db.stealthEat
+        local enabled = drink and (HAS_MANA_HIDE and db.stealthDrink) or not drink and db.stealthEat
         local priority = drink and db.stealthDrinkPriority or not drink and db.stealthPriority
         local resting = drink and "Drinking" or "Eating"
         if not HAS_HIDE or not enabled then return "" end
@@ -1388,13 +1422,13 @@ do
     end
 
     local function hideChoices(enabled, priority, meal)
-        local choices = { { "Off", { [enabled] = false }, ("Uses %s normally. Your hiding ability stays ready for something else."):format(meal) } }
+        local choices = { { "Off", { [enabled] = false }, ("Uses %s normally. Your hiding %s ready for something else."):format(meal, HAS_OVERLAP_HIDE and "abilities stay" or "ability stays") } }
         if HAS_SHADOWMELD then
             choices[#choices + 1] = {
                 HAS_OVERLAP_HIDE and ("Shadowmeld, then " .. CLASS_HIDE) or "Shadowmeld",
                 HAS_OVERLAP_HIDE and { [enabled] = true, [priority] = "shadowmeld" } or { [enabled] = true },
-                ("Uses %s, then casts Shadowmeld on the same press. This is the default because resting keeps you still."):format(meal)
-                    .. (HAS_OVERLAP_HIDE and " " .. CLASS_HIDE .. " is the fallback when Shadowmeld is on cooldown." or ""),
+                ("Uses %s, then casts Shadowmeld on the same press."):format(meal)
+                    .. (HAS_OVERLAP_HIDE and (" Keeps %s ready for moving or combat, and uses it as a fallback when Shadowmeld is on cooldown."):format(CLASS_HIDE) or ""),
             }
         end
         if HAS_CLASS_HIDE then
@@ -1415,12 +1449,14 @@ do
 
     local HIDE_TIP
     if HAS_HIDE then
+        local action = HAS_MANA_HIDE and "eat or drink" or "eat"
+        local after = HAS_MANA_HIDE and "eating or drinking" or "eating"
         HIDE_TIP = HAS_OVERLAP_HIDE
-            and ("Off: eat or drink without hiding.\n\nShadowmeld or " .. CLASS_HIDE
-                .. ": choose which Canteen tries after eating or drinking. The other is the fallback when available."
+            and ("Off: " .. action .. " without hiding.\n\nShadowmeld or " .. CLASS_HIDE
+                .. ": choose which Canteen tries after " .. after .. ". The other is the fallback when available."
                 .. "\n\nPressing again while hidden does nothing.")
-            or ("Off: eat or drink without hiding.\n\n" .. (HAS_SHADOWMELD and "Shadowmeld" or CLASS_HIDE)
-                .. ": eat or drink, then hide.\n\nPressing again while hidden does nothing.")
+            or ("Off: " .. action .. " without hiding.\n\n" .. (HAS_SHADOWMELD and "Shadowmeld" or CLASS_HIDE)
+                .. ": " .. action .. ", then hide.\n\nPressing again while hidden does nothing.")
     end
 
     SECTIONS = {
@@ -1454,7 +1490,7 @@ do
                 tip = IS_MAGE and "Each press uses one item. The mana gem goes first because it's free and has its own cooldown, so your potion stays ready. "
                     .. "If it's still on cooldown when combat starts, the potion goes first." or "Mana and healing potions share a cooldown.",
             },
-            HAS_HIDE and {
+            HAS_MANA_HIDE and {
                 text = "Hide:", choices = hideChoices("stealthDrink", "stealthDrinkPriority", "water"),
                 tip = HIDE_TIP,
             } or nil,
@@ -1505,7 +1541,7 @@ end
 
 -- Everything lines up on these: icons, labels, what they're set to, and the buttons on the right.
 local WIDTH, HEIGHT, LINE, SETTING = 555, 448 + (IS_TROLL and (IS_MAGE and 46 or 26) or 0)
-    + (HAS_HIDE and 52 or 0), 20, 26 -- the last two: a line of text, and a row with a setting
+    + (HAS_HIDE and 26 or 0) + (HAS_MANA_HIDE and 26 or 0), 20, 26 -- the last two: a line of text, and a row with a setting
 local ICON_X, LABEL_X, CONTROL_X, SIDE_X, SIDE_WIDTH = 20, 68, 190, 405, 130
 local FOOTER = 20 -- the middle of the bottom row, from the bottom
 local COLUMNS = { { LABEL_X, 114 }, { 240, 104 }, { SIDE_X, 84 } } -- where each starts, and how far in its boxes are
@@ -2666,8 +2702,12 @@ function handlers.PLAYER_LOGIN()
         if db.stealthPriority ~= "shadowmeld" and db.stealthPriority ~= "class" then
             db.stealthPriority = oldStealthEat == true and "class" or "shadowmeld"
         end
-        if db.stealthDrinkPriority ~= "shadowmeld" and db.stealthDrinkPriority ~= "class" then
-            db.stealthDrinkPriority = "shadowmeld"
+        if HAS_MANA_HIDE then
+            if db.stealthDrinkPriority ~= "shadowmeld" and db.stealthDrinkPriority ~= "class" then
+                db.stealthDrinkPriority = "shadowmeld"
+            end
+        else
+            db.stealthDrinkPriority = nil
         end
     else
         db.stealthPriority, db.stealthDrinkPriority = nil, nil
@@ -2759,7 +2799,7 @@ end
 if HAS_HIDE then
     local function onStealthChange()
         clearStealth()
-        if db and (db.stealthEat or db.stealthDrink) then queue() end
+        if db and (db.stealthEat or HAS_MANA_HIDE and db.stealthDrink) then queue() end
     end
     handlers.SPELLS_CHANGED = onStealthChange
     if IS_DRUID then handlers.UPDATE_SHAPESHIFT_FORMS = onStealthChange end

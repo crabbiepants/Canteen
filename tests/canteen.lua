@@ -40,6 +40,7 @@ local TREES = {
     DRUID = { { 574, "Balance" }, { 134, "Feral Combat" }, { 573, "Restoration" } },
     MAGE = { { 237, "Arcane" }, { 8, "Fire" }, { 6, "Frost" } },
     ROGUE = { { 259, "Assassination" }, { 260, "Combat" }, { 261, "Subtlety" } },
+    WARRIOR = { { 26, "Arms" }, { 256, "Fury" }, { 257, "Protection" } },
 }
 local spec, points, noConfig = 1, { { 0, 0, 0 }, { 0, 0, 0 } }, false
 C_SpecializationInfo = { GetActiveSpecGroup = function() return spec end, GetCombatConfigIDForSpecGroup = function(g) if not noConfig then return 70 + g end end }
@@ -456,7 +457,7 @@ local EAT, WATER = "\n/use [nocombat] item:4594", "\n/use [nocombat] item:1708"
 
 for _, w in ipairs(widgets) do
     if w.at and w.at[1] == "LEFT" and w.at[3] == "TOPLEFT" and w ~= CanteenFrame.fewer then
-        check(w.at[4] == 68 or w.at[4] == ({ Health = 90, Mana = 262, Bandage = 427, Food = 90, ["Healing potions"] = 90, Water = 262, ["Mana potions"] = 262, Bandages = 427, ["Eat and Shadowmeld"] = 212, ["Eat and Shadowmeld / Prowl"] = 212, ["Eat and Shadowmeld / Stealth"] = 212, ["Eat and Prowl in Cat Form"] = 212, ["Eat and Stealth"] = 212, ["Use Rapid Regeneration first"] = 212 })[w.text] or w == all[5].heads[2].icon and w.at[4] == 240 or w.at[4] == 190 or w.at[4] == 405, "off the grid at " .. tostring(w.at[4])) check((w.at[5] + 22) % 20 == 0 or w.at[5] == -13, "off its line at " .. w.at[5]) end
+        check(w.at[4] == 68 or w.at[4] == ({ Health = 90, Mana = 262, Bandage = 427, Food = 90, ["Healing potions"] = 90, Water = 262, ["Mana potions"] = 262, Bandages = 427, ["Use Rapid Regeneration first"] = 212 })[w.text] or w == all[5].heads[2].icon and w.at[4] == 240 or w.at[4] == 190 or w.at[4] == 405, "off the grid at " .. tostring(w.at[4])) check((w.at[5] + 22) % 20 == 0 or w.at[5] == -13, "off its line at " .. w.at[5]) end
 end
 local tipTitle, tipText
 do -- the tabs
@@ -467,7 +468,8 @@ do -- the tabs
     do local was for i, h in ipairs(all[5].heads) do was = all[i].icon.texture check(was ~= nil and h.icon.texture == was, "same icon as its button " .. i) end end
     local function y(i) return all[5].settings[i].frame.at[3] end check(y(1) == y(3) and y(3) == y(5) and y(2) == y(4) and y(2) == y(1) - 26, "three columns, two rows")
     local hasHide = CLASS == "DRUID" or CLASS == "ROGUE" or RACE == "NightElf"
-    local height = 448 + (hasHide and 52 or 0)
+    local hasManaHide = hasHide and CLASS ~= "ROGUE" and CLASS ~= "WARRIOR"
+    local height = 448 + (hasHide and 26 or 0) + (hasManaHide and 26 or 0)
     for i = 1, 5 do local s = all[i] local last = s.settings[#s.settings].frame.at[3] check(last - 26 >= -height + 35, "fits in the window, above the bottom row: " .. last) end
     local on = CanteenFrame.fewer.madeIn check(on and on ~= pages[1] and on ~= pages[2] and on ~= pages[3] and CanteenFrame.reset == nil, "the tooltip check is on every tab")
 end
@@ -489,7 +491,8 @@ for _, w in ipairs(widgets) do
     end
 end
 local hasHide = CLASS == "DRUID" or CLASS == "ROGUE" or RACE == "NightElf"
-local drops = 4 + (hasHide and 2 or 0)
+local hasManaHide = hasHide and CLASS ~= "ROGUE" and CLASS ~= "WARRIOR"
+local drops = 4 + (hasHide and 1 or 0) + (hasManaHide and 1 or 0)
 check(tips == 1 + 3 + 3 + 6 + drops + 2 + 1 + 5 * 2, "1 at the bottom, 3 icons, 3 keys, 6 info icons, " .. drops .. " dropdowns, 2 buttons, 1 check, 5 numbers with checks, got " .. tips)
 local function order(section, i) local h = section.rows[i].hover listed = {} h.scripts.OnEnter(h) h.scripts.OnLeave(h) return h.shown and table.concat(listed, " / ") end
 is_order = order
@@ -1125,7 +1128,7 @@ do
 end
 
 local function loadHideProfile(class, race, spells, saved)
-    CLASS, RACE, maxMana = class, race, class == "ROGUE" and 0 or 1500
+    CLASS, RACE, maxMana = class, race, (class == "ROGUE" or class == "WARRIOR") and 0 or 1500
     CanteenDB, CanteenFrame, CanteenBuffOrder, CanteenReminder = saved, nil, nil, nil
     macros, bars, timers, watcher, spellCDs = {}, {}, {}, nil, {}
     knownSpells, forms = spells or {}, { 5487, 1066, 768 }
@@ -1158,18 +1161,19 @@ end
 -- Night Elf Druid: Shadowmeld first by default, with Prowl as a Cat Form fallback and a real priority choice.
 do
     local sections = loadHideProfile("DRUID", "NightElf", { [20580] = true, [5215] = true })
-    local dEat = sections[1]
+    local dEat, dWrap = sections[1], sections[3]
     local dc = hideDropdown(dEat.settings, { "Off", "Shadowmeld, then Prowl", "Prowl, then Shadowmeld" }, "Off")
     local dm = hideDropdown(sections[2].settings, { "Off", "Shadowmeld, then Prowl", "Prowl, then Shadowmeld" }, "Off", 2)
     check(CanteenDB.stealthPriority == "shadowmeld" and CanteenDB.stealthDrinkPriority == "shadowmeld"
         and CanteenDB.stealthEat == false and CanteenDB.stealthDrink == false, "Druid overlap defaults to independent Off choices")
     check(dEat.settings[3].data.tip == "Off: eat or drink without hiding.\n\nShadowmeld or Prowl: choose which Canteen tries after eating or drinking. The other is the fallback when available.\n\nPressing again while hidden does nothing.", "clear Druid Hide tooltip")
+    check(not dEat.settings[3].data.choices[2][3]:find("default", 1, true), "Druid Shadowmeld tooltip does not claim to be the default")
     check(dEat.settings[3].data.choices[3][3]:find("Other forms use Shadowmeld.", 1, true), "Druid Prowl tooltip explains Shadowmeld outside Cat Form")
     -- The event is registered by the combined overlap handler; the mock's event table proves it is race/class-gated.
     check(watcher.registered and watcher.registered.SPELL_UPDATE_COOLDOWN and watcher.registered.SPELLS_CHANGED
         and watcher.registered.UPDATE_SHAPESHIFT_FORMS, "Druid overlap registers hide events")
-    check(dEat.settings[3].frame.at[3] - 26 >= -500 + 35, "Night Elf Druid fits in window: " .. dEat.settings[3].frame.at[3])
     eatHideBags()
+    check(dWrap.settings[1].frame.at[3] - 26 >= -500 + 35, "Night Elf Druid fits in window: " .. dWrap.settings[1].frame.at[3])
     want("Health", TIP .. "/castsequence [combat] reset=combat item:5512, item:1710\n/use [nocombat] item:4594", "Druid Shadowmeld off: plain food macro")
 
     -- Mana-only hiding still refreshes when forms or learned spells change.
@@ -1199,16 +1203,25 @@ do
     check(CanteenDB.stealthPriority == "class" and dc.text == "Prowl, then Shadowmeld", "Druid picked Prowl first")
     want("Health", TIP .. "/canteen stealth\n/stopmacro [nocombat,stealth]\n/castsequence [combat] reset=combat item:5512, item:1710\n/use [nocombat] item:4594\n/cast [nocombat,form:3] !Prowl\n/cast [nocombat,noform:3] !Shadowmeld", "Druid Prowl first, Shadowmeld outside Cat Form")
 
+    -- Cooldown expiry automatically restores Shadowmeld without another SPELL_UPDATE_COOLDOWN event.
+    spellCDs[20580] = { now, 10 } fire("SPELL_UPDATE_COOLDOWN") pass(1)
+    want("Health", TIP .. "/canteen stealth\n/stopmacro [nocombat,stealth]\n/castsequence [combat] reset=combat item:5512, item:1710\n/use [nocombat] item:4594\n/cast [nocombat,form:3] !Prowl", "Druid Prowl-first drops noform Shadowmeld on cooldown")
+    pass(11) pass(1)
+    want("Health", TIP .. "/canteen stealth\n/stopmacro [nocombat,stealth]\n/castsequence [combat] reset=combat item:5512, item:1710\n/use [nocombat] item:4594\n/cast [nocombat,form:3] !Prowl\n/cast [nocombat,noform:3] !Shadowmeld", "Druid Prowl-first restores noform Shadowmeld when cooldown expires")
+    spellCDs[20580] = nil
+
     pickHide(dc, "Shadowmeld, then Prowl")
     spellCDs[20580] = { now, 10 } fire("SPELL_UPDATE_COOLDOWN") pass(1)
     want("Health", TIP .. "/canteen stealth\n/stopmacro [nocombat,stealth]\n/castsequence [combat] reset=combat item:5512, item:1710\n/use [nocombat] item:4594\n/cast [nocombat,form:3] !Prowl", "Druid falls back to Prowl while Shadowmeld is on cooldown")
+    pass(11) pass(1)
+    want("Health", TIP .. "/canteen stealth\n/stopmacro [nocombat,stealth]\n/castsequence [combat] reset=combat item:5512, item:1710\n/use [nocombat] item:4594\n/cast [nocombat] !Shadowmeld", "Druid switches back to Shadowmeld when cooldown expires without event")
     spellCDs[20580] = { now, 1.5 } fire("SPELL_UPDATE_COOLDOWN") pass(1)
     want("Health", TIP .. "/canteen stealth\n/stopmacro [nocombat,stealth]\n/castsequence [combat] reset=combat item:5512, item:1710\n/use [nocombat] item:4594\n/cast [nocombat] !Shadowmeld", "Druid ignores global cooldown for priority")
-    spellCDs[20580] = nil fire("SPELL_UPDATE_COOLDOWN") pass(1)
+    spellCDs[20580] = nil
 
     spellCDs[5215] = { now, 10 } fire("SPELL_UPDATE_COOLDOWN") pass(1)
     want("Health", TIP .. "/canteen stealth\n/stopmacro [nocombat,stealth]\n/castsequence [combat] reset=combat item:5512, item:1710\n/use [nocombat] item:4594\n/cast [nocombat] !Shadowmeld", "Shadowmeld stays first while Prowl is on cooldown")
-    spellCDs[5215] = nil
+    spellCDs[5215] = nil pass(12)
 
     -- Cat Form slot changes still rebuild Prowl conditions.
     pickHide(dc, "Prowl, then Shadowmeld")
@@ -1227,6 +1240,9 @@ do
     knownSpells = { [20580] = true, [5215] = true } fire("SPELLS_CHANGED") pass(1)
     bags(1710)
     want("Health", TIP .. "/use [combat] item:1710", "Druid without food omits hiding")
+    -- Missing food and water should not queue refreshes on every SPELL_UPDATE_COOLDOWN.
+    timers = {} fire("SPELL_UPDATE_COOLDOWN")
+    check(#timers == 0, "no cooldown refresh queued when food and water are missing")
     eatHideBags()
 
     errors, stealthed, formNow, combat = {}, true, 3, false
@@ -1248,22 +1264,27 @@ do
     want("Mana", TIP .. "/use [combat] item:3827\n/use [nocombat] item:1708", "Druid Mana can turn off separately")
 end
 
--- Night Elf Rogue: Shadowmeld first, Stealth fallback, and the inverse user choice.
+-- Night Elf Rogue: Shadowmeld first, Stealth fallback, inverse choice, and no Mana Hide dropdown.
 do
     local sections = loadHideProfile("ROGUE", "NightElf", { [20580] = true, [1784] = true })
     local rEat = sections[1]
     local rc = hideDropdown(rEat.settings, { "Off", "Shadowmeld, then Stealth", "Stealth, then Shadowmeld" }, "Off")
-    hideDropdown(sections[2].settings, { "Off", "Shadowmeld, then Stealth", "Stealth, then Shadowmeld" }, "Off", 2)
+    check(#sections[2].settings == 1 and CanteenDB.stealthDrinkPriority == nil, "Night Elf Rogue omits Mana Hide dropdown and drink priority")
+    check(rEat.settings[3].data.tip:find("Off: eat without hiding.", 1, true), "Rogue Hide tooltip mentions only eating")
     check(watcher.registered.SPELL_UPDATE_COOLDOWN, "Rogue overlap cooldown event")
     eatHideBags() pickHide(rc, "Shadowmeld, then Stealth")
     want("Health", TIP .. "/canteen stealth\n/stopmacro [nocombat,stealth]\n/castsequence [combat] reset=combat item:5512, item:1710\n/use [nocombat] item:4594\n/cast [nocombat] !Shadowmeld", "Rogue Shadowmeld first")
     pickHide(rc, "Stealth, then Shadowmeld")
     want("Health", TIP .. "/canteen stealth\n/stopmacro [nocombat,stealth]\n/castsequence [combat] reset=combat item:5512, item:1710\n/use [nocombat] item:4594\n/cast [nocombat] !Stealth", "Rogue picked Stealth first")
     pickHide(rc, "Shadowmeld, then Stealth")
-    spellCDs[20580] = { now, 10 } fire("SPELL_UPDATE_COOLDOWN") pass(1)
-    want("Health", TIP .. "/canteen stealth\n/stopmacro [nocombat,stealth]\n/castsequence [combat] reset=combat item:5512, item:1710\n/use [nocombat] item:4594\n/cast [nocombat] !Stealth", "Rogue falls back to Stealth")
-    spellCDs[1784] = { now, 10 } fire("SPELL_UPDATE_COOLDOWN") pass(1)
+    -- Both on cooldown: keeps preferred Shadowmeld, then swaps to Stealth once its shorter cooldown finishes, then back to Shadowmeld.
+    spellCDs[1784] = { now, 4 } fire("SPELL_UPDATE_COOLDOWN") pass(0.5)
+    spellCDs[20580] = { now, 10 } fire("SPELL_UPDATE_COOLDOWN") pass(0.5)
     want("Health", TIP .. "/canteen stealth\n/stopmacro [nocombat,stealth]\n/castsequence [combat] reset=combat item:5512, item:1710\n/use [nocombat] item:4594\n/cast [nocombat] !Shadowmeld", "Rogue keeps preferred action when both are on cooldown")
+    pass(4) pass(1)
+    want("Health", TIP .. "/canteen stealth\n/stopmacro [nocombat,stealth]\n/castsequence [combat] reset=combat item:5512, item:1710\n/use [nocombat] item:4594\n/cast [nocombat] !Stealth", "Rogue swaps to Stealth once Stealth cooldown finishes")
+    pass(6) pass(1)
+    want("Health", TIP .. "/canteen stealth\n/stopmacro [nocombat,stealth]\n/castsequence [combat] reset=combat item:5512, item:1710\n/use [nocombat] item:4594\n/cast [nocombat] !Shadowmeld", "Rogue swaps back to Shadowmeld once Shadowmeld cooldown finishes")
     spellCDs = {}
 
     errors, stealthed, combat = {}, true, false SlashCmdList.CANTEEN("stealth")
@@ -1274,18 +1295,31 @@ do
     want("Health", TIP .. "/castsequence [combat] reset=combat item:5512, item:1710\n/use [nocombat] item:4594", "Rogue without either hide spell")
 end
 
--- A Night Elf without class stealth gets only Shadowmeld, with no priority state or cooldown handler.
+-- Night Elf without class stealth: Mage gets Health + Mana Shadowmeld, Warrior gets Health only; cold-login spell data recovers.
 do
     local sections = loadHideProfile("MAGE", "NightElf", { [20580] = true })
     local eat = sections[1]
     local hide = hideDropdown(eat.settings, { "Off", "Shadowmeld" }, "Off")
     hideDropdown(sections[2].settings, { "Off", "Shadowmeld" }, "Off", 2)
-    check(CanteenDB.stealthPriority == nil and not eat.settings[4], "Night Elf Mage has no overlap state")
+    check(CanteenDB.stealthPriority == nil and CanteenDB.stealthDrinkPriority == nil and not eat.settings[4], "Night Elf Mage has no overlap state")
+    check(not eat.settings[3].data.choices[2][3]:find("default", 1, true), "Night Elf Mage Shadowmeld tooltip does not claim to be the default")
     check(watcher.registered.SPELLS_CHANGED and not watcher.registered.SPELL_UPDATE_COOLDOWN and not watcher.registered.UPDATE_SHAPESHIFT_FORMS, "Shadowmeld-only events")
-    eatHideBags() pickHide(hide, "Shadowmeld")
-    want("Health", TIP .. "/canteen stealth\n/stopmacro [nocombat,stealth]\n/castsequence [combat] reset=combat item:5512, item:1710\n/use [nocombat] item:4594\n/cast [nocombat] !Shadowmeld", "Night Elf Mage eats and Shadowmelds")
+    eatHideBags()
+
+    -- Cold-login spell data missing on first lookup does not permanently disable Shadowmeld.
+    local realInfo = C_Spell.GetSpellInfo
+    C_Spell.GetSpellInfo = function(id) if id == "Shadowmeld" then return nil end return realInfo(id) end
+    pickHide(hide, "Shadowmeld")
+    want("Health", TIP .. "/castsequence [combat] reset=combat item:5512, item:1710\n/use [nocombat] item:4594", "unloaded Shadowmeld spell data omits hiding temporarily")
+    C_Spell.GetSpellInfo = realInfo
+    fire("BAG_UPDATE_DELAYED") pass(1)
+    want("Health", TIP .. "/canteen stealth\n/stopmacro [nocombat,stealth]\n/castsequence [combat] reset=combat item:5512, item:1710\n/use [nocombat] item:4594\n/cast [nocombat] !Shadowmeld", "Night Elf Mage recovers Shadowmeld once spell info loads")
     errors, stealthed = {}, true SlashCmdList.CANTEEN("stealth")
     check(#errors == 1 and errors[1].text == "Canteen: ignored so Shadowmeld won't break.", "Shadowmeld-only red alert")
+
+    local wSections = loadHideProfile("WARRIOR", "NightElf", { [20580] = true })
+    hideDropdown(wSections[1].settings, { "Off", "Shadowmeld" }, "Off")
+    check(#wSections[2].settings == 1 and CanteenDB.stealthPriority == nil and CanteenDB.stealthDrinkPriority == nil, "Night Elf Warrior omits Mana Hide dropdown")
 end
 
 -- Inapplicable race/class combinations do not load any hide setting, state, lookup, or event.
@@ -1308,9 +1342,10 @@ do
     local sections = loadHideProfile("ROGUE", "Troll", { [1260270] = true, [1784] = true })
     local rEat, rWrap = sections[1], sections[3]
     local rc = hideDropdown(rEat.settings, { "Off", "Stealth" }, "Off")
-    check(CanteenDB.stealthPriority == nil, "non-Night-Elf Rogue keeps no priority state")
-    check(rWrap.settings[2].frame.at[3] - 26 >= -526 + 35, "Troll Rogue fits in window: " .. rWrap.settings[2].frame.at[3])
-    eatHideBags() pickHide(rc, "Stealth")
+    check(#sections[2].settings == 1 and CanteenDB.stealthPriority == nil and CanteenDB.stealthDrinkPriority == nil, "non-Night-Elf Rogue omits Mana Hide and priority state")
+    eatHideBags()
+    check(rWrap.settings[2].frame.at[3] - 26 >= -500 + 35, "Troll Rogue fits in window: " .. rWrap.settings[2].frame.at[3])
+    pickHide(rc, "Stealth")
     want("Health", TIP .. "/canteen stealth\n/stopmacro [nocombat,stealth]\n/castsequence [combat] reset=combat item:5512, item:1710\n/use [nocombat] item:4594\n/cast [nocombat] !Stealth", "Rogue Eat and Stealth unchanged")
     errors, stealthed = {}, true SlashCmdList.CANTEEN("stealth")
     check(#errors == 1 and errors[1].text == "Canteen: ignored so Stealth won't break.", "Rogue class-only alert unchanged")
@@ -1320,6 +1355,7 @@ do
     sections = loadHideProfile("DRUID", "Tauren", { [5215] = true })
     local dEat = sections[1]
     local dc = hideDropdown(dEat.settings, { "Off", "Prowl" }, "Off")
+    hideDropdown(sections[2].settings, { "Off", "Prowl" }, "Off", 2)
     check(CanteenDB.stealthPriority == nil, "non-Night-Elf Druid keeps no priority state")
     eatHideBags() pickHide(dc, "Prowl")
     want("Health", TIP .. "/canteen stealth\n/stopmacro [nocombat,form:3,stealth]\n/castsequence [combat] reset=combat item:5512, item:1710\n/use [nocombat] item:4594\n/cast [nocombat,form:3] !Prowl", "Druid Eat and Prowl unchanged")
@@ -1335,13 +1371,13 @@ end
 
 -- Saved values migrate cleanly: opt-in is preserved, priority defaults safely, and invalid values are repaired.
 do
-    -- A truly fresh character starts with both choices Off. Missing priorities are populated without enabling either one.
-    local fresh = loadHideProfile("ROGUE", "NightElf", { [20580] = true, [1784] = true })
+    -- A truly fresh mana overlap character starts with both choices Off. Missing priorities are populated without enabling either one.
+    local fresh = loadHideProfile("DRUID", "NightElf", { [20580] = true, [5215] = true })
     check(CanteenDB.stealthEat == false and CanteenDB.stealthDrink == false
         and CanteenDB.stealthPriority == "shadowmeld" and CanteenDB.stealthDrinkPriority == "shadowmeld",
         "fresh user has both hide choices Off")
-    hideDropdown(fresh[1].settings, { "Off", "Shadowmeld, then Stealth", "Stealth, then Shadowmeld" }, "Off")
-    hideDropdown(fresh[2].settings, { "Off", "Shadowmeld, then Stealth", "Stealth, then Shadowmeld" }, "Off", 2)
+    hideDropdown(fresh[1].settings, { "Off", "Shadowmeld, then Prowl", "Prowl, then Shadowmeld" }, "Off")
+    hideDropdown(fresh[2].settings, { "Off", "Shadowmeld, then Prowl", "Prowl, then Shadowmeld" }, "Off", 2)
 
     -- Values shaped like the previous release, plus every valid/invalid priority shape this release may encounter.
     for _, test in ipairs({
@@ -1357,18 +1393,19 @@ do
         { saved = { stealthEat = false, stealthDrink = "bad", stealthDrinkPriority = "bad" },
             eat = false, priority = "shadowmeld", drink = false, drinkPriority = "shadowmeld" },
     }) do
-        local sections = loadHideProfile("ROGUE", "NightElf", { [20580] = true, [1784] = true }, test.saved)
+        local sections = loadHideProfile("DRUID", "NightElf", { [20580] = true, [5215] = true }, test.saved)
         check(CanteenDB.stealthEat == test.eat and CanteenDB.stealthPriority == test.priority
             and CanteenDB.stealthDrink == test.drink and CanteenDB.stealthDrinkPriority == test.drinkPriority,
             "hide migration preserves saved values: " .. tostring(test.eat) .. "/" .. tostring(test.drink))
-        hideDropdown(sections[1].settings, { "Off", "Shadowmeld, then Stealth", "Stealth, then Shadowmeld" },
-            not test.eat and "Off" or test.priority == "class" and "Stealth, then Shadowmeld" or "Shadowmeld, then Stealth")
-        hideDropdown(sections[2].settings, { "Off", "Shadowmeld, then Stealth", "Stealth, then Shadowmeld" },
-            not test.drink and "Off" or test.drinkPriority == "class" and "Stealth, then Shadowmeld" or "Shadowmeld, then Stealth", 2)
+        hideDropdown(sections[1].settings, { "Off", "Shadowmeld, then Prowl", "Prowl, then Shadowmeld" },
+            not test.eat and "Off" or test.priority == "class" and "Prowl, then Shadowmeld" or "Shadowmeld, then Prowl")
+        hideDropdown(sections[2].settings, { "Off", "Shadowmeld, then Prowl", "Prowl, then Shadowmeld" },
+            not test.drink and "Off" or test.drinkPriority == "class" and "Prowl, then Shadowmeld" or "Shadowmeld, then Prowl", 2)
     end
-    local migrated = loadHideProfile("ROGUE", "NightElf", { [20580] = true, [1784] = true }, { stealthEat = true, stealthPriority = "class" })
-    check(CanteenDB.stealthEat and CanteenDB.stealthPriority == "class", "valid class-first choice survives migration")
+    local migrated = loadHideProfile("ROGUE", "NightElf", { [20580] = true, [1784] = true }, { stealthEat = true, stealthDrinkPriority = "class" })
+    check(CanteenDB.stealthEat and CanteenDB.stealthPriority == "class" and CanteenDB.stealthDrinkPriority == nil, "Rogue migration keeps class-first eat and drops drink priority")
     hideDropdown(migrated[1].settings, { "Off", "Shadowmeld, then Stealth", "Stealth, then Shadowmeld" }, "Stealth, then Shadowmeld")
+    check(#migrated[2].settings == 1, "migrated Rogue still has no Mana Hide dropdown")
     CanteenDB.stealthEat = "bogus" fire("PLAYER_LOGIN") pass(3)
     check(CanteenDB.stealthEat == false, "invalid stealthEat still resets to false")
 end
