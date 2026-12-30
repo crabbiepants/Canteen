@@ -9,10 +9,12 @@ Canteen keeps three auto-updating macros pointed at the best consumables in your
 ## The buttons
 
 - **Health:** your best food. In combat, your healthstone, then a healing potion.
-- **Mana:** your best water. In combat, a mana potion. Mages use their mana gem first. Rogues, Druids and Night Elves get separate **Hide** dropdowns under Health and Mana, so enabling one does not change the other. Each starts at **Off** and shows the full order, such as **Shadowmeld, then Prowl**. Shadowmeld is the default for new choices, and double-tapping won't break the hidden state.
+- **Mana:** your best water. In combat, a mana potion. Mages use their mana gem first.
 - **Bandage:** your best bandage, on you or on the friend under your mouse. Trolls use **Rapid Regeneration** first when it's ready (with a checkbox to turn it off if you'd rather save it). Pressing again while channeling doesn't cancel or restart it.
 
 Rather save your potions? Under **Use in combat**, pick **Healthstone only** for Health, or **Nothing** for either one.
+
+Rogues, Druids and Night Elves also get a **Hide** dropdown under **Health** — and a separate one under **Mana** for mana-using classes — both starting at **Off**. Night Elf Rogues and Druids can pick **Shadowmeld, then Prowl/Stealth** or **Prowl/Stealth, then Shadowmeld**, with the other as a fallback on cooldown. Pressing again while hidden is ignored so double-tapping won't break it.
 
 Here they are in the middle of a fight. Mana and Health have switched to potions on their own:
 
