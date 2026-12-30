@@ -14,6 +14,15 @@ try {
         if ($LASTEXITCODE -ne 0) { throw "The $class tests failed, so nothing was copied." }
     }
     $to = Join-Path $addons "Canteen"
+    $repo = (Resolve-Path (Split-Path $PSScriptRoot)).Path
+    if (Test-Path -LiteralPath $to) {
+        $item = Get-Item -LiteralPath $to -Force
+        $target = ($item.Target | Select-Object -First 1)
+        if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -and $target -and ((Resolve-Path $target -ErrorAction SilentlyContinue).Path -eq $repo)) {
+            "Already linked to $repo. Type /reload in the game."
+            return
+        }
+    }
     New-Item -ItemType Directory -Force $to | Out-Null
     Copy-Item Canteen.lua, Canteen.toc, LICENSE.txt, Logo.tga $to
     "Copied to $to. Type /reload in the game."

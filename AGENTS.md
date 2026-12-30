@@ -90,13 +90,13 @@ lua tests/canteen.lua MAGE
 - The ordinary published `wow-ui-sim` build is Retail unless its profile is explicitly identified as `wowforever`. Do not claim a Retail run proves WoW Forever compatibility. Keep a final live Forever check for client-specific APIs, combat/protection, assets and edge cases.
 - A `bun run test` or `bun run test:lua` run executes both standalone Lua checks. Simulator tests are run by CI; if Docker and the matching pinned image are available locally, `run-tests Canteen` may be used as an additional smoke check.
 - After changing how something looks, and before every release, check the pictures with the `update-pictures` skill.
-- After making addon changes and passing both tests, always copy `Canteen.lua`, `Canteen.toc`, `LICENSE.txt` and `Logo.tga` into the local WoW `_forever_/Interface/AddOns/Canteen` folder (including after version bumps in `Canteen.toc`).
+- After making addon changes and passing both tests, if the local WoW `_forever_/Interface/AddOns/Canteen` folder isn't already symlinked/junction-linked to this repo, copy `Canteen.lua`, `Canteen.toc`, `LICENSE.txt` and `Logo.tga` into it (including after version bumps in `Canteen.toc`).
 
-On Windows, `tools\install.ps1` runs both and, if they pass, copies the addon into the game. On macOS, copy those four files to `/Applications/World of Warcraft/_forever_/Interface/AddOns/Canteen`. Then type `/reload`. Changes to `Canteen.toc` or `Logo.tga` need a game restart.
+To skip copying altogether, link the repo once per computer: run `./tools/link.sh` on macOS or `.\tools\link.ps1` on Windows (and remove/ignore Canteen in the CurseForge app on that machine). Otherwise, `tools\install.ps1` runs both tests and copies the four files on Windows (or skips copying if already linked), and on macOS copy them to `/Applications/World of Warcraft/_forever_/Interface/AddOns/Canteen`. Then type `/reload`. Changes to `Canteen.toc` or `Logo.tga` need a game restart.
 
 ## On a new computer
 
-You need Git, Lua 5.1 (as `lua`) and the [GitHub CLI](https://cli.github.com), signed in as `crabbiepants` and not a work account. The tests run anywhere. `tools\install.ps1` and `tools\see.ps1` need Windows and the game. On macOS, `tools/see.sh` does the same window capture (needs Screen Recording permission).
+You need Git, Lua 5.1 (as `lua`) and the [GitHub CLI](https://cli.github.com), signed in as `crabbiepants` and not a work account. The tests run anywhere. `tools\link.ps1`, `tools\install.ps1` and `tools\see.ps1` need Windows and the game. On macOS, `tools/link.sh` links the addon and `tools/see.sh` captures the game window (needs Screen Recording permission).
 
 After cloning, run these once in the main folder. They set the right name on commits and turn on the checks in `tools/hooks`, which stop work emails, force pushes and merge commits:
 
