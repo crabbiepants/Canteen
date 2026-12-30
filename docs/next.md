@@ -1,12 +1,13 @@
 # What's next
 
-Last updated December 28, 2026. Keep this current: when something here is done or changes, update it in the same commit.
+Last updated December 30, 2026. Keep this current: when something here is done or changes, update it in the same commit.
 
 ## Where things stand
 
 - **1.4** is releasing to CurseForge (`Canteen-v1.4-forever.zip`): adds optional `Eat and Stealth` / `Eat and Prowl in Cat Form` with red alert text for Rogues and Druids, removes the inline icon from Options > AddOns, and cleans up internal scoping and caching.
 - **GitHub** (`crabbiepants/Canteen`) is public with branch protection on `main` (no force pushes, no deleting, linear history).
-- **`wow-ui-sim` smoke coverage** checks that the TOC loads and the Canteen slash command is registered through the shared plugin workflow. Its default published image is Retail, so macro, specialization and other Forever-specific paths still need checking in the live game.
+- **Eat/drink and Shadowmeld** is implemented on this branch for Night Elves, with a Hide choice under Health and a separate one under Mana for mana-using classes (Rogues and Warriors omit Mana Hide). Existing Health opt-in keeps its old class-first behavior, Mana starts Off on upgrade, overlap priorities start Shadowmeld-first with automatic cooldown-expiry recovery, and unrelated classes/races do not initialize it.
+- **`wow-ui-sim` smoke coverage** checks that the TOC loads, the slash command is registered, and hide controls match the active client's race/class through the shared plugin workflow. Run the pinned local image with `bun run test:sim` (Docker Desktop on Apple Silicon uses `--platform linux/amd64`). Its default published image is Retail, so macro, specialization and other Forever-specific paths still need checking in the live game.
 - **The CurseForge page** is **public** and updated for 1.4 from [curseforge-page.md](curseforge-page.md).
 - **The upload to CurseForge** ran for real on `v1.1`, `v1.2`, and `v1.3` and succeeded. See [releasing.md](releasing.md).
 
@@ -18,7 +19,7 @@ Last updated December 28, 2026. Keep this current: when something here is done o
 
 The tests pass for these, but nobody has looked:
 
-- `Eat and Stealth` on a Rogue and `Eat and Prowl in Cat Form` on a Druid (confirming `/use` followed by `!Stealth`/`!Prowl` keeps you seated and eating, `/canteen stealth` shows the red `UIErrorsFrame` alert and `/stopmacro` keeps the food icon on `#showtooltip`, and Druid layout / Troll Rogue window height look right)
+- `Eat/drink and Shadowmeld`, its Shadowmeld/class priority fallback, and the existing Stealth/Prowl paths (confirming `[stealth]` and `IsStealthed()` detect Shadowmeld, the cast keeps you seated while eating or drinking, the priority switches back automatically when a cooldown finishes, `/canteen stealth` shows the right red alert, `/stopmacro` keeps the consumable icon on `#showtooltip`, layouts fit across Night Elf Druid/Rogue/Mage and Troll Rogue, and old Health settings do not enable Mana)
 - Troll Rapid Regeneration paired with bandages and "Friend under mouse" in game (solo casting, layout, `/stopmacro [channeling]`, and macro rename were verified on a level 1 Troll)
 - Cold login with buff food like Jungle Stew already in your bags, confirming it appears without `/reload`
 - The gold "Buff food is disabled" line in Don't Use, with Eat buff food on "Never"
