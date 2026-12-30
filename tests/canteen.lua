@@ -1264,15 +1264,19 @@ do
     want("Mana", TIP .. "/use [combat] item:3827\n/use [nocombat] item:1708", "Druid Mana can turn off separately")
 end
 
--- Night Elf Rogue: Shadowmeld first, Stealth fallback, inverse choice, and no Mana Hide dropdown.
+-- Night Elf Rogue: Shadowmeld first, Stealth fallback, inverse choice, and no Mana section or macro.
 do
     local sections = loadHideProfile("ROGUE", "NightElf", { [20580] = true, [1784] = true })
-    local rEat = sections[1]
+    local rEat, rWrap = sections[1], sections[2]
+    check(#sections == 5 and rEat.macro == "health" and rWrap.macro == "bandage", "Night Elf Rogue omits Mana section")
     local rc = hideDropdown(rEat.settings, { "Off", "Shadowmeld, then Stealth", "Stealth, then Shadowmeld" }, "Off")
-    check(#sections[2].settings == 1 and CanteenDB.stealthDrinkPriority == nil, "Night Elf Rogue omits Mana Hide dropdown and drink priority")
+    check(CanteenDB.stealthDrinkPriority == nil, "Night Elf Rogue keeps no drink priority")
     check(rEat.settings[3].data.tip:find("Off: eat without hiding.", 1, true), "Rogue Hide tooltip mentions only eating")
     check(watcher.registered.SPELL_UPDATE_COOLDOWN, "Rogue overlap cooldown event")
-    eatHideBags() pickHide(rc, "Shadowmeld, then Stealth")
+    eatHideBags()
+    check(rWrap.settings[1].frame.at[3] - 26 >= -362 + 35, "Night Elf Rogue fits in 362px window: " .. rWrap.settings[1].frame.at[3])
+    check(#macros == 2 and body("Mana") == nil, "Night Elf Rogue creates only Health and Bandage macros")
+    pickHide(rc, "Shadowmeld, then Stealth")
     want("Health", TIP .. "/canteen stealth\n/stopmacro [nocombat,stealth]\n/castsequence [combat] reset=combat item:5512, item:1710\n/use [nocombat] item:4594\n/cast [nocombat] !Shadowmeld", "Rogue Shadowmeld first")
     pickHide(rc, "Stealth, then Shadowmeld")
     want("Health", TIP .. "/canteen stealth\n/stopmacro [nocombat,stealth]\n/castsequence [combat] reset=combat item:5512, item:1710\n/use [nocombat] item:4594\n/cast [nocombat] !Stealth", "Rogue picked Stealth first")
@@ -1319,7 +1323,38 @@ do
 
     local wSections = loadHideProfile("WARRIOR", "NightElf", { [20580] = true })
     hideDropdown(wSections[1].settings, { "Off", "Shadowmeld" }, "Off")
-    check(#wSections[2].settings == 1 and CanteenDB.stealthPriority == nil and CanteenDB.stealthDrinkPriority == nil, "Night Elf Warrior omits Mana Hide dropdown")
+    check(#wSections == 5 and wSections[2].macro == "bandage" and CanteenDB.stealthPriority == nil and CanteenDB.stealthDrinkPriority == nil, "Night Elf Warrior omits Mana section")
+    eatHideBags()
+    check(wSections[2].settings[1].frame.at[3] - 26 >= -362 + 35, "Night Elf Warrior fits in 362px window: " .. wSections[2].settings[1].frame.at[3])
+end
+
+-- Non-mana class (Human Warrior): 2-section Buttons, 2-column Restocking, Bandages sample banner, and alt MP macro untouched.
+do
+    CLASS, RACE, maxMana = "WARRIOR", "Human", 0
+    CanteenDB, CanteenFrame, CanteenBuffOrder, CanteenReminder = nil, nil, nil, nil
+    local altMana = "#showtooltip\n/use [nocombat] item:8077"
+    macros, bars, timers, watcher, spellCDs = { { name = "MP (Canteen)", body = altMana } }, {}, {}, nil, {}
+    knownSpells, forms = {}, {}
+    errors, stealthed, formNow, combat = {}, false, 0, false
+    assert(loadfile(FILE))("Canteen", {})
+    fire("PLAYER_LOGIN") pass(3)
+    eatHideBags()
+    local sections = CanteenFrame.sections
+    check(#sections == 5 and sections[1].macro == "health" and sections[2].macro == "bandage", "Human Warrior has 5 sections without Mana")
+    check(#sections[1].settings == 2 and #sections[2].settings == 1, "Human Warrior Buttons settings count")
+    check(sections[2].settings[1].frame.at[3] - 26 >= -336 + 35, "Human Warrior fits in 336px window: " .. sections[2].settings[1].frame.at[3])
+    local carry = sections[4]
+    check(#carry.heads == 2 and carry.heads[1].macro == "health" and carry.heads[2].macro == "bandage", "Warrior Restocking has Health and Bandage columns")
+    check(#carry.settings == 3 and carry.settings[1].data.number == "lowFood" and carry.settings[2].data.number == "lowHealing" and carry.settings[3].data.number == "lowBandage", "Warrior Restocking omits Water and Mana potions")
+    check(carry.settings[1].frame.at[3] == carry.settings[3].frame.at[3] and carry.settings[2].frame.at[3] == carry.settings[1].frame.at[3] - 26, "Warrior Restocking aligns 2 columns")
+    check(carry.settings[2].frame.at[3] - 26 >= -336 + 35, "Warrior Restocking fits in 336px window")
+    check(#macros == 3 and body("Mana") == altMana, "Warrior leaves existing shared alt MP (Canteen) macro untouched")
+    lines = {} bars[30] = "MP (Canteen)" barTip(GameTooltip, 30)
+    check(#lines == 0, "hovering alt MP macro on Warrior bar stays silent")
+    -- Test banner uses Food and Bandages as its sample when nothing is low.
+    bag = { { 4594, 20 }, { 1710, 5 }, { 8544, 10 } } fire("BAG_UPDATE_DELAYED") pass(1)
+    sections[3].settings[1].button.scripts.OnClick()
+    check(rows() == "Food: 3/20 Bandages: 2/10", "Warrior test banner sample omits Water: " .. rows())
 end
 
 -- Inapplicable race/class combinations do not load any hide setting, state, lookup, or event.
@@ -1340,11 +1375,11 @@ end
 -- Existing non-Night-Elf Rogue and Druid macros, labels and form behavior stay compatible.
 do
     local sections = loadHideProfile("ROGUE", "Troll", { [1260270] = true, [1784] = true })
-    local rEat, rWrap = sections[1], sections[3]
+    local rEat, rWrap = sections[1], sections[2]
     local rc = hideDropdown(rEat.settings, { "Off", "Stealth" }, "Off")
-    check(#sections[2].settings == 1 and CanteenDB.stealthPriority == nil and CanteenDB.stealthDrinkPriority == nil, "non-Night-Elf Rogue omits Mana Hide and priority state")
+    check(#sections == 5 and rWrap.macro == "bandage" and CanteenDB.stealthPriority == nil and CanteenDB.stealthDrinkPriority == nil, "non-Night-Elf Rogue omits Mana section and priority state")
     eatHideBags()
-    check(rWrap.settings[2].frame.at[3] - 26 >= -500 + 35, "Troll Rogue fits in window: " .. rWrap.settings[2].frame.at[3])
+    check(rWrap.settings[2].frame.at[3] - 26 >= -388 + 35, "Troll Rogue fits in 388px window: " .. rWrap.settings[2].frame.at[3])
     pickHide(rc, "Stealth")
     want("Health", TIP .. "/canteen stealth\n/stopmacro [nocombat,stealth]\n/castsequence [combat] reset=combat item:5512, item:1710\n/use [nocombat] item:4594\n/cast [nocombat] !Stealth", "Rogue Eat and Stealth unchanged")
     errors, stealthed = {}, true SlashCmdList.CANTEEN("stealth")
@@ -1405,7 +1440,7 @@ do
     local migrated = loadHideProfile("ROGUE", "NightElf", { [20580] = true, [1784] = true }, { stealthEat = true, stealthDrinkPriority = "class" })
     check(CanteenDB.stealthEat and CanteenDB.stealthPriority == "class" and CanteenDB.stealthDrinkPriority == nil, "Rogue migration keeps class-first eat and drops drink priority")
     hideDropdown(migrated[1].settings, { "Off", "Shadowmeld, then Stealth", "Stealth, then Shadowmeld" }, "Stealth, then Shadowmeld")
-    check(#migrated[2].settings == 1, "migrated Rogue still has no Mana Hide dropdown")
+    check(#migrated == 5 and migrated[2].macro == "bandage", "migrated Rogue omits Mana section")
     CanteenDB.stealthEat = "bogus" fire("PLAYER_LOGIN") pass(3)
     check(CanteenDB.stealthEat == false, "invalid stealthEat still resets to false")
 end
