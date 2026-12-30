@@ -1,7 +1,20 @@
 -- Keeps three macros pointed at the best consumables in your bags. Macros can't change in combat, so
 -- everything is worked out before a fight. Items are read from their own descriptions (English client).
 
-local MACROS = { mana = "MP (Canteen)", health = "HP (Canteen)", bandage = "Band (Canteen)" }
+local CLASS = select(2, UnitClass("player"))
+local IS_MAGE, IS_ROGUE, IS_DRUID = CLASS == "MAGE", CLASS == "ROGUE", CLASS == "DRUID"
+local USES_MANA = CLASS ~= "ROGUE" and CLASS ~= "WARRIOR"
+local RACE = UnitRace and select(2, UnitRace("player")) or nil
+local IS_TROLL = RACE == "Troll" -- trolls have Rapid Regeneration
+local IS_NIGHT_ELF = RACE == "NightElf"
+local HAS_CLASS_HIDE, HAS_SHADOWMELD = IS_ROGUE or IS_DRUID, IS_NIGHT_ELF
+local HAS_HIDE, HAS_OVERLAP_HIDE = HAS_CLASS_HIDE or HAS_SHADOWMELD, HAS_CLASS_HIDE and HAS_SHADOWMELD
+local HAS_MANA_HIDE = HAS_HIDE and USES_MANA
+local RAPID_REGEN = "Rapid Regeneration"
+local CLASS_HIDE = IS_ROGUE and "Stealth" or IS_DRUID and "Prowl" or nil
+
+local MACROS = { health = "HP (Canteen)", bandage = "Band (Canteen)" }
+if USES_MANA then MACROS.mana = "MP (Canteen)" end
 local OLD_MACROS = {
     mana = { "Canteen Mana", "Pantry Mana" },
     health = { "Canteen Health", "Pantry Health" },
@@ -33,17 +46,6 @@ local DEFAULTS = {
     stealthEat = false,        -- eligible races/classes: eat and hide on one press, ignoring presses while hidden
     stealthDrink = false,      -- drink and hide is opt-in separately, so old users do not start hiding on Mana after an update
 }
-
-local CLASS = select(2, UnitClass("player"))
-local IS_MAGE, IS_ROGUE, IS_DRUID = CLASS == "MAGE", CLASS == "ROGUE", CLASS == "DRUID"
-local RACE = UnitRace and select(2, UnitRace("player")) or nil
-local IS_TROLL = RACE == "Troll" -- trolls have Rapid Regeneration
-local IS_NIGHT_ELF = RACE == "NightElf"
-local HAS_CLASS_HIDE, HAS_SHADOWMELD = IS_ROGUE or IS_DRUID, IS_NIGHT_ELF
-local HAS_HIDE, HAS_OVERLAP_HIDE = HAS_CLASS_HIDE or HAS_SHADOWMELD, HAS_CLASS_HIDE and HAS_SHADOWMELD
-local HAS_MANA_HIDE = HAS_HIDE and CLASS ~= "ROGUE" and CLASS ~= "WARRIOR"
-local RAPID_REGEN = "Rapid Regeneration"
-local CLASS_HIDE = IS_ROGUE and "Stealth" or IS_DRUID and "Prowl" or nil
 
 local db
 local plan = {}
@@ -939,7 +941,7 @@ local function makePlan()
         end
         return "none in your bags"
     end
-    local usesMana = maxMana > 0
+    local usesMana = USES_MANA and maxMana > 0
     fed = db.buffFood ~= "unfed" or isWellFed()
     local stones = inPriority(items, "health", "stone")
     local potions = inPriority(items, "health", "potion", maxHealth)
@@ -969,7 +971,7 @@ local function makePlan()
         low = low,
         counts = counts,
         health = makePart(db.eatFight, food, have, true),
-        mana = makePart(db.drinkFight, water, have, true, true),
+        mana = USES_MANA and makePart(db.drinkFight, water, have, true, true) or nil,
         bandage = makeBandage(bandages[1], bandages, regen, regenCD),
     }
 end
@@ -1220,7 +1222,8 @@ do
 
     local SAMPLE = {
         { kind = "Food", count = 3, goal = 20, icon = "Interface\\Icons\\INV_Misc_Food_15" },
-        { kind = "Water", count = 2, goal = 20, icon = "Interface\\Icons\\INV_Drink_07" },
+        USES_MANA and { kind = "Water", count = 2, goal = 20, icon = "Interface\\Icons\\INV_Drink_07" }
+            or { kind = "Bandages", count = 2, goal = 10, icon = "Interface\\Icons\\INV_Misc_Bandage_12" },
     }
 
     -- What the banner lists: in town, everything you could top up. Out in the world, only what it told you about.
@@ -1327,7 +1330,7 @@ end
 -- Action bar tooltips --------------------------------------------------------------------------
 
 hooksecurefunc(GameTooltip, "SetAction", function(tooltip, slot)
-    if not plan.mana or not slot then return end
+    if not plan.health or not slot then return end
     local kind = GetActionInfo(slot)
     if hidden(kind) or kind ~= "macro" then return end
     local name = GetActionText(slot)
@@ -1459,31 +1462,33 @@ do
                 .. ": " .. action .. ", then hide.\n\nPressing again while hidden does nothing.")
     end
 
-    SECTIONS = {
+    SECTIONS = {}
+    local function addSection(section) SECTIONS[#SECTIONS + 1] = section end
+    addSection({
+        tab = 1, title = "Health", macro = "health", order = healthOrder,
         {
-            tab = 1, title = "Health", macro = "health", order = healthOrder,
-            {
-                text = "Eat buff food:", tip = "Buff food is food that also makes you Well Fed or gives you another bonus.",
-                choices = {
-                    { "Never", { buffFood = "never" }, "Only eats plain food and leaves your buff food alone." },
-                    { "When I'm not Well Fed", { buffFood = "unfed" }, "Eats food that makes you Well Fed first, then goes back to plain food once you have the buff. "
-                        .. "In the buff's last 30 seconds, buff food is next again. The button on your bar shines when it is. Food with other bonuses is still left alone." },
-                    { "Like any other food", { buffFood = "always" }, "Conjured food still goes first, then whatever restores the most health." },
-                },
-                button = { "Buff order", function() toggleOrder() end, "Opens the list of buffs, so you can pick a role or drag them into the order you want. Canteen goes down the list "
-                    .. "until it finds one you have food for. If two give the same buff, the bigger one goes first. Food is skipped if you don't want any of its buffs.", when = function() return db.buffFood == "unfed" end },
+            text = "Eat buff food:", tip = "Buff food is food that also makes you Well Fed or gives you another bonus.",
+            choices = {
+                { "Never", { buffFood = "never" }, "Only eats plain food and leaves your buff food alone." },
+                { "When I'm not Well Fed", { buffFood = "unfed" }, "Eats food that makes you Well Fed first, then goes back to plain food once you have the buff. "
+                    .. "In the buff's last 30 seconds, buff food is next again. The button on your bar shines when it is. Food with other bonuses is still left alone." },
+                { "Like any other food", { buffFood = "always" }, "Conjured food still goes first, then whatever restores the most health." },
             },
-            {
-                text = "Use in combat:", choices = HEAL_CHOICES,
-                tip = "Each press uses one item. The healthstone goes first because it's free and has its own cooldown, so your potion stays ready. "
-                    .. "If it's still on cooldown when combat starts, the potion goes first.",
-            },
-            HAS_HIDE and {
-                text = "Hide:", choices = hideChoices("stealthEat", "stealthPriority", "food"),
-                tip = HIDE_TIP,
-            } or nil,
+            button = { "Buff order", function() toggleOrder() end, "Opens the list of buffs, so you can pick a role or drag them into the order you want. Canteen goes down the list "
+                .. "until it finds one you have food for. If two give the same buff, the bigger one goes first. Food is skipped if you don't want any of its buffs.", when = function() return db.buffFood == "unfed" end },
         },
         {
+            text = "Use in combat:", choices = HEAL_CHOICES,
+            tip = "Each press uses one item. The healthstone goes first because it's free and has its own cooldown, so your potion stays ready. "
+                .. "If it's still on cooldown when combat starts, the potion goes first.",
+        },
+        HAS_HIDE and {
+            text = "Hide:", choices = hideChoices("stealthEat", "stealthPriority", "food"),
+            tip = HIDE_TIP,
+        } or nil,
+    })
+    if USES_MANA then
+        addSection({
             tab = 1, title = "Mana", macro = "mana", order = manaOrder,
             {
                 text = "Use in combat:", choices = MANA_CHOICES,
@@ -1494,57 +1499,65 @@ do
                 text = "Hide:", choices = hideChoices("stealthDrink", "stealthDrinkPriority", "water"),
                 tip = HIDE_TIP,
             } or nil,
-        },
+        })
+    end
+    addSection({
+        tab = 1, title = "Bandage", macro = "bandage",
+        order = bandageOrder,
         {
-            tab = 1, title = "Bandage", macro = "bandage",
-            order = bandageOrder,
-            {
-                text = "Use on:", tip = "Moving or taking damage stops a bandage. After one, that person can't be bandaged again for a minute.",
-                choices = {
-                    { "Me", { bandageOn = "me" }, "Always bandages you, whoever you're targeting." },
-                    { "Friend under mouse", { bandageOn = "friend" }, "Bandages the friend your mouse is over. If it isn't over one, it bandages you." },
-                },
-            },
-            IS_TROLL and {
-                text = "Racial:", check = "rapidRegen", label = "Use Rapid Regeneration first",
-                tip = "Uses your Troll racial Rapid Regeneration before a bandage when it's ready, since it's free. When Use on is set to Friend under mouse, hovering a friend still bandages them.",
-            } or nil,
-        },
-        {
-            tab = 2, title = "Low supplies banner",
-            tip = "Shows a banner on your screen when you're running low on food, water, potions or bandages, so you know to restock.\n\n"
-                .. "It only counts what your buttons use, and things you've carried before. Click the bandages on it to open First Aid.",
-            {
-                text = "Show when I'm low", check = "lowBanner",
-                tip = "In town, it lists what you could restock. Anywhere else, it shows once when you're under half of what you like to carry, "
-                    .. "then leaves you alone until you've fully restocked. It never shows in combat.",
-                button = { "Test banner", toggleTest, "Shows the banner as it will look, so you can drag it where you want it. This one stays until you click it, "
-                    .. "press this again or close this window." },
+            text = "Use on:", tip = "Moving or taking damage stops a bandage. After one, that person can't be bandaged again for a minute.",
+            choices = {
+                { "Me", { bandageOn = "me" }, "Always bandages you, whoever you're targeting." },
+                { "Friend under mouse", { bandageOn = "friend" }, "Bandages the friend your mouse is over. If it isn't over one, it bandages you." },
             },
         },
+        IS_TROLL and {
+            text = "Racial:", check = "rapidRegen", label = "Use Rapid Regeneration first",
+            tip = "Uses your Troll racial Rapid Regeneration before a bandage when it's ready, since it's free. When Use on is set to Friend under mouse, hovering a friend still bandages them.",
+        } or nil,
+    })
+    addSection({
+        tab = 2, title = "Low supplies banner",
+        tip = "Shows a banner on your screen when you're running low on "
+            .. (USES_MANA and "food, water, potions or bandages" or "food, potions or bandages") .. ", so you know to restock.\n\n"
+            .. "It only counts what your buttons use, and things you've carried before. Click the bandages on it to open First Aid.",
         {
-            tab = 2, title = "How many I like to carry", columns = { { "Health", "health" }, { "Mana", "mana" }, { "Bandage", "bandage" } },
-            tip = "In town, the banner helps you get back up to these. Anywhere else, it waits until you're under half.",
-            { text = "Food", number = "lowFood", column = 1, needs = bannerOn, tip = AMOUNT_TIP },
-            { text = "Healing potions", number = "lowHealing", column = 1, needs = bannerOn, tip = AMOUNT_TIP },
-            { text = "Water", number = "lowWater", column = 2, needs = bannerOn, tip = AMOUNT_TIP },
-            { text = "Mana potions", number = "lowMana", column = 2, needs = bannerOn, tip = AMOUNT_TIP },
-            { text = "Bandages", number = "lowBandage", column = 3, needs = bannerOn, tip = AMOUNT_TIP },
+            text = "Show when I'm low", check = "lowBanner",
+            tip = "In town, it lists what you could restock. Anywhere else, it shows once when you're under half of what you like to carry, "
+                .. "then leaves you alone until you've fully restocked. It never shows in combat.",
+            button = { "Test banner", toggleTest, "Shows the banner as it will look, so you can drag it where you want it. This one stays until you click it, "
+                .. "press this again or close this window." },
         },
-        {
-            tab = 3, title = "Don't Use",
-            tip = "Everything you're carrying that your buttons can use. Click one to turn it off, and they'll leave it alone.\n\n"
-                .. "It stays off even if you run out and get more later, until you click it again.",
-        },
+    })
+    local carry = {
+        tab = 2, title = "How many I like to carry",
+        columns = USES_MANA and { { "Health", "health" }, { "Mana", "mana" }, { "Bandage", "bandage" } }
+            or { { "Health", "health" }, { "Bandage", "bandage" } },
+        tip = "In town, the banner helps you get back up to these. Anywhere else, it waits until you're under half.",
+        { text = "Food", number = "lowFood", column = 1, needs = bannerOn, tip = AMOUNT_TIP },
+        { text = "Healing potions", number = "lowHealing", column = 1, needs = bannerOn, tip = AMOUNT_TIP },
     }
+    if USES_MANA then
+        carry[#carry + 1] = { text = "Water", number = "lowWater", column = 2, needs = bannerOn, tip = AMOUNT_TIP }
+        carry[#carry + 1] = { text = "Mana potions", number = "lowMana", column = 2, needs = bannerOn, tip = AMOUNT_TIP }
+    end
+    carry[#carry + 1] = { text = "Bandages", number = "lowBandage", column = USES_MANA and 3 or 2, needs = bannerOn, tip = AMOUNT_TIP }
+    addSection(carry)
+    addSection({
+        tab = 3, title = "Don't Use",
+        tip = "Everything you're carrying that your buttons can use. Click one to turn it off, and they'll leave it alone.\n\n"
+            .. "It stays off even if you run out and get more later, until you click it again.",
+    })
 end
 
 -- Everything lines up on these: icons, labels, what they're set to, and the buttons on the right.
-local WIDTH, HEIGHT, LINE, SETTING = 555, 448 + (IS_TROLL and (IS_MAGE and 46 or 26) or 0)
+local WIDTH, HEIGHT, LINE, SETTING = 555, (USES_MANA and 448 or 336) + (IS_TROLL and (IS_MAGE and 46 or 26) or 0)
     + (HAS_HIDE and 26 or 0) + (HAS_MANA_HIDE and 26 or 0), 20, 26 -- the last two: a line of text, and a row with a setting
 local ICON_X, LABEL_X, CONTROL_X, SIDE_X, SIDE_WIDTH = 20, 68, 190, 405, 130
 local FOOTER = 20 -- the middle of the bottom row, from the bottom
-local COLUMNS = { { LABEL_X, 114 }, { 240, 104 }, { SIDE_X, 84 } } -- where each starts, and how far in its boxes are
+local COLUMNS = USES_MANA
+    and { { LABEL_X, 114 }, { 240, 104 }, { SIDE_X, 84 } }
+    or { { LABEL_X, 114 }, { 240, 84 } } -- where each starts, and how far in its boxes are
 local MOST_LINES = 3
 
 local GLOW_SIZE = 1.75 -- the edge picture is this much bigger than the button it goes around
@@ -1768,7 +1781,7 @@ do
     end
 
     function refreshWindow()
-        if not window or not window:IsShown() or not plan.mana then return end
+        if not window or not window:IsShown() or not plan.health then return end
         window.fewer:SetChecked(db.fewerTips)
         for _, section in ipairs(window.sections) do section.info:SetShown(not db.fewerTips) end
         if db.buffFood ~= "unfed" then hideOrder() end
@@ -2600,7 +2613,7 @@ local function buildWindow()
         refreshWindow()
     end)
     addTip(window.fewer, "Fewer tooltips", "Hides the ones that explain how things work, and the (i) icons. "
-        .. "You can still point at your food, water and other items to see their order.")
+        .. (USES_MANA and "You can still point at your food, water and other items to see their order." or "You can still point at your food and other items to see their order."))
 
     for i, data in ipairs(SECTIONS) do
         local page = window.pages[data.tab]
