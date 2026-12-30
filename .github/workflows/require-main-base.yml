@@ -1,0 +1,22 @@
+name: Require main base
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+
+permissions:
+  contents: read
+
+jobs:
+  base-is-main:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check PR base branch
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          if [ "$BASE_REF" != "main" ]; then
+            echo "::error::Stacked PR targets '$BASE_REF' instead of 'main'. Merge the base PR first, then retarget this PR to 'main'."
+            exit 1
+          fi
+          echo "PR targets main."
