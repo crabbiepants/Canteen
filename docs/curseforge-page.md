@@ -1,4 +1,4 @@
-<!-- The text for Canteen's CurseForge page, ready for 2.0. It's the readme without the GitHub parts, so change both together. How to put it up is in releasing.md. -->
+<!-- The text for Canteen's CurseForge page, live for 2.0. It's the readme without the GitHub parts, so change both together. How to put it up is in releasing.md. -->
 
 **Need health? Hit one button. Need mana? Hit the other.** You don't have to think about it.
 
