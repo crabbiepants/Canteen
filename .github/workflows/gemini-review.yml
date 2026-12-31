@@ -105,6 +105,7 @@ jobs:
         uses: google-github-actions/run-gemini-cli@f77273f4c914e4bf38440cf36a0369cb64a37489 # v0.1.22
         env:
           GEMINI_CLI_TRUST_WORKSPACE: "true"
+          NODE_OPTIONS: "--dns-result-order=ipv4first"
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           REPOSITORY: ${{ github.repository }}
@@ -112,6 +113,7 @@ jobs:
           ADDITIONAL_CONTEXT: ${{ steps.context.outputs.additional_context }}
         with:
           gemini_api_key: ${{ secrets.GEMINI_API_KEY }}
+          gemini_debug: ${{ fromJSON(vars.GEMINI_DEBUG || vars.ACTIONS_STEP_DEBUG || false) }}
           gemini_model: ${{ vars.GEMINI_MODEL }}
           workflow_name: gemini-review
           github_pr_number: ${{ steps.context.outputs.pr_number }}
@@ -140,9 +142,6 @@ jobs:
                     "GITHUB_PERSONAL_ACCESS_TOKEN": "${GITHUB_TOKEN}"
                   }
                 }
-              },
-              "tools": {
-                "core": []
               }
             }
           extensions: |
