@@ -30,6 +30,7 @@ The tests pass for these, but nobody has looked:
 - Anything in a real battleground
 - Mana gems, on a real mage
 - Canteen's temporary and persistent action-bar glows staying hidden when Fishing Companion fades the interface
+- Cozy Sleeping Bag (`1331671` `Resting` aura) keeping the town Low on supplies banner quiet out in the world while real cities/inns still pop normally, pulsing disabled buff rows under **Don't Eat** when clicked in **Don't Use**, and hiding out-of-bag skipped items from **Don't Use** while still remembering them
 
 ## Ideas without an answer
 
@@ -40,3 +41,4 @@ Don't build these without asking:
 - Take the counts, like "(4)", off Don't Use
 - Optional UI sound alongside the red alert when Eat and Stealth/Prowl ignores a press while hidden ([issue #3](https://github.com/crabbiepants/Canteen/issues/3))
 - Extend Druid Cat Form Prowl to MP (Canteen) when drinking while already in Cat Form
+- Re-show the Low on supplies banner when opening a vendor that sells a supply category you're low on ([issue #14](https://github.com/crabbiepants/Canteen/issues/14))

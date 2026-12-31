@@ -49,7 +49,7 @@ local DEFAULTS = {
 
 local db
 local plan = {}
-local window, shine, refreshWindow, remindIfNew, showUpdated, toggleWindow, openRestocking
+local window, shine, refreshWindow, remindIfNew, showUpdated, toggleWindow, openRestocking, syncOptionalEvents
 local LOGO = "Interface\\AddOns\\Canteen\\Logo.tga"
 local clicked -- the macro whose setting you just changed, until it's written
 local byYou = false -- you just changed something, so there's a sound if it changes a macro
@@ -441,26 +441,31 @@ local function describe(id, getTooltip, ...)
 end
 
 -- Everything in the bags these buttons could use.
-local function readBags()
-    local found, byID = {}, {}
-    for bag = 0, NUM_TOTAL_EQUIPPED_BAG_SLOTS or 4 do
-        for slot = 1, C_Container.GetContainerNumSlots(bag) do
-            local info = C_Container.GetContainerItemInfo(bag, slot)
-            local id = info and info.itemID
-            if id and byID[id] then
-                byID[id].count = byID[id].count + (info.stackCount or 1)
-            elseif id then
-                local item = describe(id, C_TooltipInfo.GetBagItem, bag, slot)
-                if item == nil then found.loading = true end
-                if item and item.usable and allowedHere(item) then
-                    item.count, item.icon = info.stackCount or 1, info.iconFileID
-                    byID[id] = item
-                    found[#found + 1] = item
+local readBags
+do
+    local bagSeen = {}
+    function readBags()
+        local found = {}
+        for bag = 0, NUM_TOTAL_EQUIPPED_BAG_SLOTS or 4 do
+            for slot = 1, C_Container.GetContainerNumSlots(bag) do
+                local info = C_Container.GetContainerItemInfo(bag, slot)
+                local id = info and info.itemID
+                if id and bagSeen[id] then
+                    bagSeen[id].count = bagSeen[id].count + (info.stackCount or 1)
+                elseif id then
+                    local item = describe(id, C_TooltipInfo.GetBagItem, bag, slot)
+                    if item == nil then found.loading = true end
+                    if item and item.usable and allowedHere(item) then
+                        item.count, item.icon = info.stackCount or 1, info.iconFileID
+                        bagSeen[id] = item
+                        found[#found + 1] = item
+                    end
                 end
             end
         end
+        for id in pairs(bagSeen) do bagSeen[id] = nil end
+        return found, maxHealthAndMana()
     end
-    return found, maxHealthAndMana()
 end
 
 -- Seconds until an item can be used again.
@@ -515,6 +520,7 @@ end
 local function buffWins(item, pick)
     if not item.meal or db.buffFood ~= "unfed" then return nil end
     if item.buff ~= pick.buff then return item.buff end
+    if not item.buff then return nil end
     for _, key in ipairs(buffOrder) do
         if key == NEVER then break end
         local mine, theirs = item.bonus[key] or 0, pick.bonus[key] or 0
@@ -525,68 +531,102 @@ end
 
 -- Battleground supplies can only be used there, so food and water go first, even before conjured. For potions and
 -- bandages the strongest matters more, so there they only win a tie. Outside, they never get this far.
-local function onlyHere(item) return item.only ~= nil end
-
 local SMALL_STACK, NEAR = 5, 85 -- finish a small stack of food or water if it's within 15% of the best
 
+-- Everything of a kind in the order the button uses it, moving on as each one runs out.
 -- full: your max health or mana, for potions. One that restores more than that is only used if nothing
 -- smaller is there. How much you're missing can't count, because macros are locked once a fight starts.
-local function best(items, field, kind, full)
-    local pick
-    for _, item in ipairs(items) do
-        if item[kind] and item[field] > 0 and not saved(item) then
+-- preFiltered: true when items already holds only eligible entries of this kind (sorted/drained in place).
+local inPriority
+do
+    local sortField, sortFull
+
+    local function compareNonMeal(a, b)
+        local av, bv = a[sortField], b[sortField]
+        if av ~= bv then
+            local tooMuch = sortFull and sortFull > 0 and (av > sortFull or bv > sortFull)
+            return (av > bv) ~= (tooMuch or false)
+        end
+        local ao, bo = a.only ~= nil, b.only ~= nil
+        if ao ~= bo then return ao end
+        if a.count ~= b.count then return a.count < b.count end
+        return a.id < b.id
+    end
+
+    local function pickBestMealIndex(cand, field, checkBuff)
+        local pickIdx, pick = 1, cand[1]
+        for i = 2, #cand do
+            local item = cand[i]
+            local bw
+            if checkBuff then bw = buffWins(item, pick) end
             local wins
-            if not pick then
-                wins = true
-            elseif buffWins(item, pick) ~= nil then
-                wins = buffWins(item, pick)
-            elseif item.meal and onlyHere(item) ~= onlyHere(pick) then
-                wins = onlyHere(item)
-            elseif item.meal and item.conjured ~= pick.conjured then
+            if bw ~= nil then
+                wins = bw
+            elseif (item.only ~= nil) ~= (pick.only ~= nil) then
+                wins = item.only ~= nil
+            elseif item.conjured ~= pick.conjured then
                 wins = item.conjured -- free, and gone when you log out
             elseif item[field] ~= pick[field] then
-                local stronger = item[field] > pick[field]
-                local tooMuch = full and full > 0 and math.max(item[field], pick[field]) > full
-                wins = stronger ~= (tooMuch or false)
-            elseif onlyHere(item) ~= onlyHere(pick) then
-                wins = onlyHere(item)
+                wins = item[field] > pick[field]
             elseif item.count ~= pick.count then
                 wins = item.count < pick.count
             else
                 wins = item.id < pick.id
             end
-            if wins then pick = item end
+            if wins then pickIdx, pick = i, item end
         end
-    end
-    if not pick or kind ~= "meal" or pick.count <= SMALL_STACK then return pick end
-    -- Within the same tier (buff, battleground, conjured), finish a small stack that's nearly as good to free a bag slot.
-    local bestAmount, small = pick[field], nil
-    for _, item in ipairs(items) do
-        if item.meal and item[field] * 100 >= bestAmount * NEAR and item.count <= SMALL_STACK and not saved(item)
-            and buffWins(item, pick) == nil and onlyHere(item) == onlyHere(pick) and item.conjured == pick.conjured then
-            if not small
-                or item.count < small.count
-                or item.count == small.count and item[field] > small[field]
-                or item.count == small.count and item[field] == small[field] and item.id < small.id then
-                small = item
+        if pick.count <= SMALL_STACK then return pickIdx end
+        -- Within the same tier (buff, battleground, conjured), finish a small stack that's nearly as good to free a bag slot.
+        local bestAmount, pickOnly, pickConjured = pick[field], pick.only ~= nil, pick.conjured
+        local smallIdx, small = nil, nil
+        for i = 1, #cand do
+            local item = cand[i]
+            if item[field] * 100 >= bestAmount * NEAR and item.count <= SMALL_STACK
+                and (not checkBuff or buffWins(item, pick) == nil)
+                and (item.only ~= nil) == pickOnly and item.conjured == pickConjured then
+                if not small
+                    or item.count < small.count
+                    or item.count == small.count and item[field] > small[field]
+                    or item.count == small.count and item[field] == small[field] and item.id < small.id then
+                    smallIdx, small = i, item
+                end
             end
         end
+        return smallIdx or pickIdx
     end
-    return small or pick
-end
 
--- Everything of a kind in the order the button uses it, moving on as each one runs out.
-local function inPriority(items, field, kind, full)
-    local left, order = { unpack(items) }, {}
-    for _ = 1, #items do
-        local pick = best(left, field, kind, full)
-        if not pick then break end
-        order[#order + 1] = pick
-        for i, item in ipairs(left) do
-            if item == pick then table.remove(left, i) break end
+    function inPriority(items, field, kind, full, preFiltered)
+        local cand
+        if preFiltered then
+            cand = items
+        else
+            cand = {}
+            for i = 1, #items do
+                local item = items[i]
+                if item[kind] and item[field] > 0 and not saved(item) then
+                    cand[#cand + 1] = item
+                end
+            end
         end
+        local n = #cand
+        if n <= 1 then return cand end
+        if kind ~= "meal" then
+            sortField, sortFull = field, full
+            table.sort(cand, compareNonMeal)
+            return cand
+        end
+        local checkBuff = db.buffFood == "unfed"
+        local order = {}
+        while n > 1 do
+            local pickIdx = pickBestMealIndex(cand, field, checkBuff)
+            order[#order + 1] = cand[pickIdx]
+            cand[pickIdx] = cand[n]
+            cand[n] = nil
+            n = n - 1
+        end
+        order[#order + 1] = cand[1]
+        return order
     end
-    return order
 end
 
 local checkAgain = false
@@ -665,15 +705,11 @@ if HAS_HIDE then
     local function preferredHide(priority)
         local first, second = "shadowmeld", "class"
         if priority == "class" then first, second = second, first end
-        local fallback
-        for _, key in ipairs({ first, second }) do
-            local info = knownHide(key)
-            if info then
-                fallback = fallback or info
-                if spellCooldownLeft(info.spellID) == 0 then return info end
-            end
-        end
-        return fallback
+        local info1 = knownHide(first)
+        if info1 and spellCooldownLeft(info1.spellID) == 0 then return info1 end
+        local info2 = knownHide(second)
+        if info2 and spellCooldownLeft(info2.spellID) == 0 then return info2 end
+        return info1 or info2
     end
 
     local function hideCastLines(priority)
@@ -705,12 +741,15 @@ if HAS_HIDE then
     local function scheduleHideCooldown()
         if not HAS_OVERLAP_HIDE then return end
         local soonest
-        for _, key in ipairs({ "shadowmeld", "class" }) do
-            local info = knownHide(key)
-            if info then
-                local wait = spellCooldownLeft(info.spellID)
-                if wait > 0 and (not soonest or wait < soonest) then soonest = wait end
-            end
+        local sInfo = knownHide("shadowmeld")
+        if sInfo then
+            local wait = spellCooldownLeft(sInfo.spellID)
+            if wait > 0 then soonest = wait end
+        end
+        local cInfo = knownHide("class")
+        if cInfo then
+            local wait = spellCooldownLeft(cInfo.spellID)
+            if wait > 0 and (not soonest or wait < soonest) then soonest = wait end
         end
         if not soonest then return end
         local readyAt = GetTime() + soonest + 0.5
@@ -803,9 +842,9 @@ local function makePart(fight, meal, have, allowStealth, drink)
         local healing = fight == "healing"
         local with = healing and db.healWith or IS_MAGE and db.manaWith or "potion"
         local conjured = { kind = healing and "Healthstone" or "Mana gem", item = healing and have.stone or not healing and have.gem or nil,
-            order = healing and have.stones or have.gems, none = have.none(healing and "health" or "mana", healing and "stone" or "gem") }
+            order = healing and have.stones or have.gems, none = healing and have.noneStone or have.noneGem }
         local potion = { kind = healing and "Healing potion" or "Mana potion", item = healing and have.potion or not healing and have.manaPotion or nil,
-            order = healing and have.potions or have.manaPotions, none = have.none(healing and "health" or "mana", "potion") }
+            order = healing and have.potions or have.manaPotions, none = healing and have.nonePotion or have.noneManaPotion }
         local wanted = {}
         if with ~= "potion" then wanted[1] = conjured end
         if with ~= "stone" and with ~= "gem" then wanted[#wanted + 1] = potion end
@@ -831,43 +870,45 @@ local function makePart(fight, meal, have, allowStealth, drink)
     return part
 end
 
--- Each kind of supply, by what it restores and what it is.
-local KINDS = {
-    Food = { "health", "meal" }, Water = { "mana", "meal" }, Bandages = { "health", "bandage" },
-    ["Healing potions"] = { "health", "potion" }, ["Mana potions"] = { "mana", "potion" },
-}
-
 local LOW = { Food = "lowFood", Water = "lowWater", Bandages = "lowBandage", ["Healing potions"] = "lowHealing", ["Mana potions"] = "lowMana" }
 
--- Buff food only counts if it's eaten like any other, so your amounts don't jump around with the Well Fed buff.
-local function isKind(item, kind)
-    local field, flag = KINDS[kind][1], KINDS[kind][2]
-    return item[flag] and item[field] > 0 and not (item.meal and item.buff and db.buffFood ~= "always")
+local function recordLow(low, counts, kind, used, count, icon)
+    if count > 0 then db.carried[kind] = icon end
+    if used then counts[kind] = count end
+    local setting = LOW[kind]
+    if used and db[setting .. "On"] and count < db[setting] and db.carried[kind] then
+        low[#low + 1] = { kind = kind, count = count, icon = icon or db.carried[kind] }
+    end
 end
 
 -- What's running low, out of the kinds these buttons use, counting everything of that kind and not just the best.
+-- Buff food only counts if it's eaten like any other, so your amounts don't jump around with the Well Fed buff.
 -- Kinds you've never carried don't count as low. Second result: how many you have of each kind the buttons use.
 local function findLow(items, usesMana)
-    local low, counts = {}, {}
-    local function look(kind, used)
-        local setting, count, icon = LOW[kind], 0, nil
-        for _, item in ipairs(items) do
-            if isKind(item, kind) then
-                count, icon = count + item.count, icon or item.icon
+    local fCount, fIcon, hCount, hIcon, wCount, wIcon, mCount, mIcon, bCount, bIcon = 0, nil, 0, nil, 0, nil, 0, nil, 0, nil
+    local skipBuff = db.buffFood ~= "always"
+    for i = 1, #items do
+        local item = items[i]
+        local count = item.count
+        if item.meal then
+            if not (item.buff and skipBuff) then
+                if item.health > 0 then fCount, fIcon = fCount + count, fIcon or item.icon end
+                if item.mana > 0 then wCount, wIcon = wCount + count, wIcon or item.icon end
             end
-        end
-        if count > 0 then db.carried[kind] = icon end
-        if used then counts[kind] = count end
-        if used and db[setting .. "On"] and count < db[setting] and db.carried[kind] then
-            low[#low + 1] = { kind = kind, count = count, icon = icon or db.carried[kind] }
+        elseif item.potion then
+            if item.health > 0 then hCount, hIcon = hCount + count, hIcon or item.icon end
+            if item.mana > 0 then mCount, mIcon = mCount + count, mIcon or item.icon end
+        elseif item.bandage and item.health > 0 then
+            bCount, bIcon = bCount + count, bIcon or item.icon
         end
     end
+    local low, counts = {}, {}
     -- Health, mana, then bandages, like the settings window.
-    look("Food", true)
-    look("Healing potions", db.eatFight == "healing" and db.healWith ~= "stone")
-    look("Water", usesMana)
-    look("Mana potions", usesMana and db.drinkFight == "mana" and not (IS_MAGE and db.manaWith == "gem"))
-    look("Bandages", true)
+    recordLow(low, counts, "Food", true, fCount, fIcon)
+    recordLow(low, counts, "Healing potions", db.eatFight == "healing" and db.healWith ~= "stone", hCount, hIcon)
+    recordLow(low, counts, "Water", usesMana, wCount, wIcon)
+    recordLow(low, counts, "Mana potions", usesMana and db.drinkFight == "mana" and not (IS_MAGE and db.manaWith == "gem"), mCount, mIcon)
+    recordLow(low, counts, "Bandages", true, bCount, bIcon)
     return low, counts
 end
 
@@ -929,51 +970,85 @@ do
     end
 end
 
-local function makePlan()
-    local bag, maxHealth, maxMana = readBags()
-    local items = {} -- without the ones you've turned off
-    for _, item in ipairs(bag) do
-        if not db.skipped[item.id] then items[#items + 1] = item end
-    end
-    local function none(field, kind) -- why there's nothing of a kind
-        for _, item in ipairs(bag) do
-            if db.skipped[item.id] and item[kind] and item[field] > 0 then return "only ones you've turned off" end
-        end
-        return "none in your bags"
-    end
-    local usesMana = USES_MANA and maxMana > 0
-    fed = db.buffFood ~= "unfed" or isWellFed()
-    local stones = inPriority(items, "health", "stone")
-    local potions = inPriority(items, "health", "potion", maxHealth)
-    local gems = usesMana and IS_MAGE and inPriority(items, "mana", "gem") or {}
-    local manaPotions = usesMana and inPriority(items, "mana", "potion", maxMana) or {}
-    local have = {
-        stone = stones[1], potion = potions[1], gem = gems[1], manaPotion = manaPotions[1],
-        stones = stones, potions = potions, gems = gems, manaPotions = manaPotions,
-        none = none,
-    }
-    local waters = usesMana and inPriority(items, "mana", "meal") or {}
-    local foods = inPriority(items, "health", "meal")
-    local water = { kind = "Water", order = waters, item = waters[1], none = none("mana", "meal") }
-    local food = { kind = "Food", order = foods, item = foods[1], none = none("health", "meal") }
-    for _, item in ipairs(items) do
-        if saved(item) then
-            food.none = "only buff food, so it's skipped"
-            break
-        end
-    end
+local makePlan
+do
+    local NONE_IN_BAGS, TURNED_OFF = "none in your bags", "only ones you've turned off"
 
-    local bandages = inPriority(items, "health", "bandage")
-    local regen, regenCD = rapidRegen()
-    local low, counts = findLow(items, usesMana)
-    return {
-        bag = bag,
-        low = low,
-        counts = counts,
-        health = makePart(db.eatFight, food, have, true),
-        mana = USES_MANA and makePart(db.drinkFight, water, have, true, true) or nil,
-        bandage = makeBandage(bandages[1], bandages, regen, regenCD),
-    }
+    function makePlan()
+        local bag, maxHealth, maxMana = readBags()
+        local usesMana = USES_MANA and maxMana > 0
+        fed = db.buffFood ~= "unfed" or isWellFed()
+        local items = {} -- without the ones you've turned off
+        local stones, potions, gems, manaPotions, waters, foods, bandages = {}, {}, {}, {}, {}, {}, {}
+        local skipMealH, skipMealM, skipPotH, skipPotM, skipStone, skipGem = false, false, false, false, false, false
+        local hasSaved = false
+        for i = 1, #bag do
+            local item = bag[i]
+            if db.skipped[item.id] then
+                if item.meal then
+                    if item.health > 0 then skipMealH = true end
+                    if item.mana > 0 then skipMealM = true end
+                elseif item.potion then
+                    if item.health > 0 then skipPotH = true end
+                    if item.mana > 0 then skipPotM = true end
+                elseif item.stone and item.health > 0 then
+                    skipStone = true
+                elseif item.gem and item.mana > 0 then
+                    skipGem = true
+                end
+            else
+                items[#items + 1] = item
+                if item.meal then
+                    if saved(item) then
+                        hasSaved = true
+                    else
+                        if item.health > 0 then foods[#foods + 1] = item end
+                        if usesMana and item.mana > 0 then waters[#waters + 1] = item end
+                    end
+                elseif item.potion then
+                    if item.health > 0 then potions[#potions + 1] = item end
+                    if usesMana and item.mana > 0 then manaPotions[#manaPotions + 1] = item end
+                elseif item.stone and item.health > 0 then
+                    stones[#stones + 1] = item
+                elseif usesMana and IS_MAGE and item.gem and item.mana > 0 then
+                    gems[#gems + 1] = item
+                elseif item.bandage and item.health > 0 then
+                    bandages[#bandages + 1] = item
+                end
+            end
+        end
+        stones = inPriority(stones, "health", "stone", nil, true)
+        potions = inPriority(potions, "health", "potion", maxHealth, true)
+        if usesMana and IS_MAGE then gems = inPriority(gems, "mana", "gem", nil, true) end
+        if usesMana then
+            manaPotions = inPriority(manaPotions, "mana", "potion", maxMana, true)
+            waters = inPriority(waters, "mana", "meal", nil, true)
+        end
+        foods = inPriority(foods, "health", "meal", nil, true)
+        bandages = inPriority(bandages, "health", "bandage", nil, true)
+        local have = {
+            stone = stones[1], potion = potions[1], gem = gems[1], manaPotion = manaPotions[1],
+            stones = stones, potions = potions, gems = gems, manaPotions = manaPotions,
+            noneStone = skipStone and TURNED_OFF or NONE_IN_BAGS,
+            nonePotion = skipPotH and TURNED_OFF or NONE_IN_BAGS,
+            noneGem = skipGem and TURNED_OFF or NONE_IN_BAGS,
+            noneManaPotion = skipPotM and TURNED_OFF or NONE_IN_BAGS,
+        }
+        local water = { kind = "Water", order = waters, item = waters[1], none = skipMealM and TURNED_OFF or NONE_IN_BAGS }
+        local food = { kind = "Food", order = foods, item = foods[1],
+            none = hasSaved and "only buff food, so it's skipped" or (skipMealH and TURNED_OFF or NONE_IN_BAGS) }
+
+        local regen, regenCD = rapidRegen()
+        local low, counts = findLow(items, usesMana)
+        return {
+            bag = bag,
+            low = low,
+            counts = counts,
+            health = makePart(db.eatFight, food, have, true),
+            mana = USES_MANA and makePart(db.drinkFight, water, have, true, true) or nil,
+            bandage = makeBandage(bandages[1], bandages, regen, regenCD),
+        }
+    end
 end
 
 -- Writing the macros ---------------------------------------------------------------------------
@@ -1009,41 +1084,55 @@ local function writeMacro(key, text)
     return false
 end
 
-local queued = false
+do
+    local queued = false
+    local macroChanged = {}
 
--- Skipped in combat, because the end of every fight asks for an update.
-local function update()
-    queued = false
-    if not db or InCombatLockdown() then return end
-    if MacroFrame and MacroFrame:IsShown() then -- it would overwrite the change when it closes
-        queued = true
-        C_Timer.After(2, update)
-        return
-    end
-    plan = makePlan()
-    local changed = {}
-    for key in pairs(MACROS) do changed[key] = writeMacro(key, plan[key].body) end
-    if byYou and (changed.health or changed.mana or changed.bandage) then PlaySound(SOUNDKIT.IG_ABILITY_ICON_DROP) end
-    byYou = false
-    shine()
-    refreshWindow()
-    if clicked then
-        for key in pairs(MACROS) do
-            if changed[key] or key == clicked then showUpdated(key, changed[key]) end
+    -- Skipped in combat, because the end of every fight asks for an update.
+    local function update()
+        queued = false
+        if not db or InCombatLockdown() then return end
+        if MacroFrame and MacroFrame:IsShown() then -- it would overwrite the change when it closes
+            queued = true
+            C_Timer.After(2, update)
+            return
         end
-        clicked = nil
+        plan = makePlan()
+        macroChanged.health, macroChanged.mana, macroChanged.bandage = false, false, false
+        for key in pairs(MACROS) do macroChanged[key] = writeMacro(key, plan[key].body) end
+        if byYou and (macroChanged.health or macroChanged.mana or macroChanged.bandage) then PlaySound(SOUNDKIT.IG_ABILITY_ICON_DROP) end
+        byYou = false
+        shine()
+        refreshWindow()
+        if clicked then
+            for key in pairs(MACROS) do
+                if macroChanged[key] or key == clicked then showUpdated(key, macroChanged[key]) end
+            end
+            clicked = nil
+        end
+        if db.isNew then -- opens by itself once, so the first step is easy to find
+            db.isNew = nil
+            if not window or not window:IsShown() then toggleWindow() end
+        end
+        remindIfNew()
     end
-    if db.isNew then -- opens by itself once, so the first step is easy to find
-        db.isNew = nil
-        if not window or not window:IsShown() then toggleWindow() end
+
+    function queue(delay)
+        if queued or InCombatLockdown() then return end
+        queued = true
+        C_Timer.After(delay or 0.3, update)
     end
-    remindIfNew()
 end
 
-function queue(delay)
-    if queued or InCombatLockdown() then return end
-    queued = true
-    C_Timer.After(delay or 0.3, update)
+local function inTown()
+    if not IsResting() then return false end
+    if InCombatLockdown() or (C_Secrets and C_Secrets.ShouldAurasBeSecret()) then return true end
+    if C_UnitAuras then
+        -- Cozy Sleeping Bag grants IsResting() out in the world via its "Resting" aura (1331671 in Forever).
+        if C_UnitAuras.GetPlayerAuraBySpellID and C_UnitAuras.GetPlayerAuraBySpellID(1331671) then return false end
+        if C_UnitAuras.GetAuraDataBySpellName and C_UnitAuras.GetAuraDataBySpellName("player", "Resting", "HELPFUL") then return false end
+    end
+    return true
 end
 
 -- Low supplies reminder ------------------------------------------------------------------------
@@ -1072,11 +1161,16 @@ do
 
     local FIRST_AID = 129 -- the game's number for the profession
 
-    local function knowsFirstAid()
-        for _, index in pairs({ GetProfessions() }) do
-            if select(7, GetProfessionInfo(index)) == FIRST_AID then return true end
+    local function hasFirstAid(...)
+        for i = 1, select("#", ...) do
+            local index = select(i, ...)
+            if index and select(7, GetProfessionInfo(index)) == FIRST_AID then return true end
         end
         return false
+    end
+
+    local function knowsFirstAid()
+        return hasFirstAid(GetProfessions())
     end
 
     local function bannerTip(frame, title, getLines)
@@ -1228,7 +1322,7 @@ do
 
     -- What the banner lists: in town, everything you could top up. Out in the world, only what it told you about.
     local function toShow()
-        if IsResting() or not db.lowBanner then return plan.low end
+        if inTown() or not db.lowBanner then return plan.low end
         local list = {}
         for _, low in ipairs(plan.low) do
             if db.told[low.kind] then list[#list + 1] = low end
@@ -1261,7 +1355,7 @@ do
         if #plan.low == 0 then dismissed = false end
         local up = banner and banner:IsShown()
         local testing = up and banner.test
-        restocking = restocking and (IsResting() or up) and db.lowBanner and not dismissed and not testing
+        restocking = restocking and (inTown() or up) and db.lowBanner and not dismissed and not testing
         local list = testing and plan.low or toShow()
         if #list > 0 and (new or restocking) then
             showBanner(list)
@@ -1641,28 +1735,38 @@ do
     end
 
     local shining = {} -- a frame for each button that has needed one
+    local shiningOn = {}
+    local anyShining = false
+
+    local function lightShine(button)
+        local frame = shining[button]
+        if not frame then
+            frame = newGlow(glowParent(button), button, { 1, 0.82, 0.2 }, 0.25, 1, 0.8)
+            shining[button] = frame
+        end
+        shiningOn[button] = true
+        fitGlow(frame, button)
+        frame:SetFrameStrata(button:GetFrameStrata()) -- so your bags still go over it
+        frame:SetFrameLevel(button:GetFrameLevel() + 10)
+        if not frame.on then
+            frame.on = true
+            frame:Show()
+            frame.pulse:Play()
+        end
+        anyShining = true
+    end
 
     -- A soft gold glow on the health button for as long as buff food is what it eats next. Like the green one, it
     -- never touches the button itself. off: a fight is starting.
     function shine(off)
-        local on = {}
         local food = plan.health and plan.health.lines[1].item
-        if food and food.fed and db.buffFood == "unfed" and not off and not InCombatLockdown() then
-            onBars(MACROS.health, function(button)
-                local frame = shining[button] or newGlow(glowParent(button), button, { 1, 0.82, 0.2 }, 0.25, 1, 0.8)
-                shining[button], on[button] = frame, true
-                fitGlow(frame, button)
-                frame:SetFrameStrata(button:GetFrameStrata()) -- so your bags still go over it
-                frame:SetFrameLevel(button:GetFrameLevel() + 10)
-                if not frame.on then
-                    frame.on = true
-                    frame:Show()
-                    frame.pulse:Play()
-                end
-            end)
-        end
+        local want = food and food.fed and db.buffFood == "unfed" and not off and not InCombatLockdown()
+        if not want and not anyShining then return end
+        for button in pairs(shiningOn) do shiningOn[button] = nil end
+        anyShining = false
+        if want then onBars(MACROS.health, lightShine) end
         for button, frame in pairs(shining) do
-            if frame.on and not on[button] then
+            if frame.on and not shiningOn[button] then
                 frame.on = false
                 frame.pulse:Stop()
                 frame:Hide()
@@ -1809,7 +1913,7 @@ do
             end
             top[section.tab] = lowest - 8
         end
-        if window.pages[3]:IsShown() then window.pages[3].refresh() end
+        if window.pages[3]:IsShown() and window.pages[3].refresh then window.pages[3].refresh() end
     end
 end
 
@@ -1865,6 +1969,7 @@ local function newCheck(row, setting, name, tip, macro)
         if row.box then row.box:ClearFocus() end
         db[setting] = not db[setting]
         if macro then return changed(macro) end
+        syncOptionalEvents()
         refreshWindow()
         if row.box then queue(0) end
     end)
@@ -1932,6 +2037,7 @@ end
 
 function changed(macro)
     clicked, byYou = macro, true
+    syncOptionalEvents()
     refreshWindow()
     queue(0)
     if InCombatLockdown() then setNote(macro, "|cffffd100Updates after combat|r") end
@@ -1983,11 +2089,78 @@ do
         end
     end
 
+    local function stopHints()
+        if not orderPanel then return end
+        for _, row in ipairs(orderPanel.rows) do
+            if row.hint and row.hint:IsShown() then
+                row.hint.lit = (row.hint.lit or 0) + 1
+                row.hint.pulse:Stop()
+                row.hint:Hide()
+            end
+        end
+    end
+
+    local function ensureHint(row)
+        if row.hint then return row.hint end
+        local hint = CreateFrame("Frame", nil, row)
+        hint:SetPoint("TOPLEFT", row, "TOPLEFT", 20, 1)
+        hint:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", -4, -1)
+        hint:SetFrameLevel(row:GetFrameLevel() + 2)
+        local fill = hint:CreateTexture(nil, "OVERLAY")
+        fill:SetAllPoints()
+        fill:SetTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight")
+        fill:SetBlendMode("ADD")
+        fill:SetVertexColor(1, 0.82, 0.2, 0.55)
+        local top = hint:CreateTexture(nil, "OVERLAY")
+        top:SetColorTexture(1, 0.82, 0.2, 0.85)
+        top:SetPoint("TOPLEFT") top:SetPoint("TOPRIGHT") top:SetHeight(1)
+        local bottom = hint:CreateTexture(nil, "OVERLAY")
+        bottom:SetColorTexture(1, 0.82, 0.2, 0.85)
+        bottom:SetPoint("BOTTOMLEFT") bottom:SetPoint("BOTTOMRIGHT") bottom:SetHeight(1)
+        local left = hint:CreateTexture(nil, "OVERLAY")
+        left:SetColorTexture(1, 0.82, 0.2, 0.85)
+        left:SetPoint("TOPLEFT") left:SetPoint("BOTTOMLEFT") left:SetWidth(1)
+        local right = hint:CreateTexture(nil, "OVERLAY")
+        right:SetColorTexture(1, 0.82, 0.2, 0.85)
+        right:SetPoint("TOPRIGHT") right:SetPoint("BOTTOMRIGHT") right:SetWidth(1)
+        hint.pulse = hint:CreateAnimationGroup()
+        hint.pulse:SetLooping("BOUNCE")
+        local fade = hint.pulse:CreateAnimation("Alpha")
+        fade:SetFromAlpha(1)
+        fade:SetToAlpha(0.25)
+        fade:SetDuration(0.45)
+        hint:Hide()
+        row.hint = hint
+        return hint
+    end
+
+    local function pulseBuffs(keys)
+        stopHints()
+        if not keys or not orderPanel then return end
+        for spot, key in ipairs(buffOrder) do
+            if keys[key] then
+                local hint = ensureHint(orderPanel.rows[spot])
+                hint.lit = (hint.lit or 0) + 1
+                local lit = hint.lit
+                hint:Show()
+                hint.pulse:Play()
+                C_Timer.After(3, function()
+                    if hint.lit == lit then
+                        hint.pulse:Stop()
+                        hint:Hide()
+                    end
+                end)
+            end
+        end
+    end
+
     local function pickUp(row)
         if not BONUS[buffOrder[row.spot] ] then return end
+        stopHints()
         held = row.spot
         orderPanel.ghost.icon:SetTexture(C_Spell.GetSpellTexture(BONUS[buffOrder[held] ].spell))
         drag(orderPanel.ghost)
+        orderPanel.ghost:SetScript("OnUpdate", drag)
         orderPanel.ghost:Show()
         refreshOrder()
     end
@@ -1996,6 +2169,7 @@ do
         if not held then return end
         held = nil
         orderPanel.ghost:Hide()
+        orderPanel.ghost:SetScript("OnUpdate", nil)
         local dragged = buffOrder
         db.buffNever = {}
         for spot, key in ipairs(dragged) do
@@ -2013,6 +2187,7 @@ do
     end
 
     local function resetOrder()
+        stopHints()
         db.buffRole, db.buffOrder, db.buffNever = nil, nil, nil
         checkBuffOrder()
         refreshOrder()
@@ -2049,7 +2224,10 @@ do
         orderPanel:SetTitle("Buff order")
         orderPanel:SetSize(ORDER_WIDTH, 156 + (#BONUSES + 1) * ORDER_ROW)
         orderPanel:EnableMouse(true)
-        orderPanel:SetScript("OnHide", drop)
+        orderPanel:SetScript("OnHide", function()
+            stopHints()
+            drop()
+        end)
         local content = CreateFrame("Frame", nil, orderPanel)
         content:SetAllPoints()
         content:SetFrameLevel(orderPanel.Inset:GetFrameLevel() + 5)
@@ -2104,11 +2282,10 @@ do
         ghost:SetSize(26, 26)
         ghost.icon = ghost:CreateTexture(nil, "ARTWORK")
         ghost.icon:SetAllPoints()
-        ghost:SetScript("OnUpdate", drag)
         orderPanel.ghost = ghost
     end
 
-    function toggleOrder()
+    function toggleOrder(highlight)
         if not orderPanel then buildOrderPanel() end
         if orderPanel:IsShown() then return orderPanel:Hide() end
         orderPanel:ClearAllPoints()
@@ -2119,6 +2296,7 @@ do
         end
         refreshOrder()
         orderPanel:Show()
+        if highlight then pulseBuffs(highlight) end
     end
 end
 
@@ -2342,7 +2520,10 @@ local function buildHeader(content, section, data)
     end
 end
 
+local buildItems
+
 local function showTab(id)
+    if id == 3 and not window.pages[3].refresh then buildItems(window.pages[3]) end
     PanelTemplates_SetTab(window, id)
     for i, page in ipairs(window.pages) do page:SetShown(i == id) end
     hideOrder()
@@ -2351,8 +2532,9 @@ local function showTab(id)
 end
 
 -- The Don't Use tab: the same numbered lists as the tooltips, where you can click a row to turn it off. It stays in its
--- place, gray, and the rest are numbered without it. Ones you aren't carrying are listed last, so you can turn them back on.
-local function buildItems(tab)
+-- place, gray, and the rest are numbered without it. Items you aren't carrying stay remembered in db.skipped, and only
+-- appear here while they're in your bags.
+function buildItems(tab)
     -- Their places here are saved with the items you've turned off, so add new ones at the end.
     local GROUPS = {
         { "Food", "health", "meal" }, { "Water", "mana", "meal" }, { "Healing potions", "health", "potion" }, { "Bandages", "health", "bandage" },
@@ -2398,20 +2580,21 @@ local function buildItems(tab)
         scroll:SetPoint("TOPLEFT", 0, any and TOP - 16 or TOP) -- below the second line, if there is one
     end
 
-    -- Why other buff food isn't being used: a word or two for the row, the whole reason for its tooltip, and whether it's
-    -- because its buffs are under Don't Eat in the buff order.
+    -- Why other buff food isn't being used: a word or two for the row, the whole reason for its tooltip, and the
+    -- disabled buff keys (nil when it isn't skipped for Don't Eat).
     local function whySaved(item)
-        local wanted, names = true, {}
+        local wanted, names, keys = true, {}, {}
         for _, key in ipairs(buffOrder) do
             if key == NEVER then
                 wanted = false
             elseif item.bonus[key] then
                 if wanted then return "already Well Fed", "Not used right now, because you're Well Fed." end
                 names[#names + 1] = BONUS[key].name
+                keys[key] = true
             end
         end
         if #names == 0 then return "already Well Fed", "Not used right now, because you're Well Fed." end
-        return (#names == 1 and names[1] or "buffs") .. " off", ("Skipped, because %s %s under Don't Eat in your buff order."):format(table.concat(names, " and "), #names == 1 and "is" or "are"), true
+        return (#names == 1 and names[1] or "buffs") .. " off", ("Skipped, because %s %s under Don't Eat in your buff order."):format(table.concat(names, " and "), #names == 1 and "is" or "are"), keys
     end
 
     local function showTip(self)
@@ -2432,7 +2615,7 @@ local function buildItems(tab)
         if db.skipped[entry.id] then
             db.skipped[entry.id] = nil
         elseif entry.buffOff then
-            return toggleOrder() -- that's where it was turned off
+            return toggleOrder(entry.buffOff) -- that's where it was turned off
         else
             db.skipped[entry.id] = { group = entry.group, icon = entry.icon, name = entry.name }
         end
@@ -2471,8 +2654,8 @@ local function buildItems(tab)
         return row
     end
 
-    -- A group's rows: in the order they get used, then buff food that's waiting, then ones you aren't carrying.
-    local function entriesFor(i, here, maxHealth, maxMana)
+    -- A group's rows: in the order they get used, then buff food that's waiting. Only lists items currently in your bags.
+    local function entriesFor(i, maxHealth, maxMana)
         local field, kind = GROUPS[i][2], GROUPS[i][3]
         local entries, placed, number = {}, {}, 0
         local function add(item, used)
@@ -2481,32 +2664,23 @@ local function buildItems(tab)
             placed[item.id] = true
             local why, reason, buffOff = reasonFor(item, field, used and not off and GOLD or nil), nil, nil
             if not used and not off then why, reason, buffOff = whySaved(item) end
-            entries[#entries + 1] = { id = item.id, group = i, icon = item.icon, name = item.name, why = why, off = off or buffOff or false,
+            entries[#entries + 1] = { id = item.id, group = i, icon = item.icon, name = item.name, why = why, off = off or buffOff ~= nil,
                 count = item.count, number = used and not off and number or nil, reason = reason, buffOff = buffOff }
         end
         for _, item in ipairs(inPriority(plan.bag, field, kind, kind == "potion" and (field == "health" and maxHealth or maxMana) or nil)) do add(item, true) end
         for _, item in ipairs(plan.bag) do
             if item[kind] and item[field] > 0 and not placed[item.id] and not ruledOut(item) then add(item, false) end
         end
-        local gone = {}
-        for id, off in pairs(db.skipped) do
-            if off.group == i and not here[id] then
-                gone[#gone + 1] = { id = id, group = i, icon = off.icon, name = off.name or C_Item.GetItemNameByID(id) or "Item " .. id, why = "none in your bags", off = true }
-            end
-        end
-        table.sort(gone, function(a, b) return a.id < b.id end)
-        for _, entry in ipairs(gone) do entries[#entries + 1] = entry end
         return entries
     end
 
     function tab.refresh()
         local maxHealth, maxMana = maxHealthAndMana()
         refreshNote(maxMana)
-        local here, used, y = {}, 0, 0
-        for _, item in ipairs(plan.bag) do here[item.id] = true end
+        local used, y = 0, 0
         for _, i in ipairs(SHOWN) do
             local mine = (GROUPS[i][2] ~= "mana" or maxMana > 0) and (GROUPS[i][3] ~= "gem" or IS_MAGE)
-            local entries = mine and entriesFor(i, here, maxHealth, maxMana) or {}
+            local entries = mine and entriesFor(i, maxHealth, maxMana) or {}
             labels[i]:SetShown(#entries > 0)
             if #entries > 0 then
                 labels[i]:SetPoint("TOPLEFT", LABEL_X, y - 4)
@@ -2622,7 +2796,6 @@ local function buildWindow()
         for j, setting in ipairs(data) do section.settings[j] = buildSetting(page, setting, data.macro) end
         window.sections[i] = section
     end
-    buildItems(window.pages[3])
     buildTabs()
     window.showTab = showTab
     showTab(1)
@@ -2738,6 +2911,7 @@ function handlers.PLAYER_LOGIN()
         })
     end
     addToOptions()
+    syncOptionalEvents()
     queue(2)
 end
 
@@ -2748,10 +2922,16 @@ function handlers.PLAYER_REGEN_ENABLED() queue() end
 function handlers.PLAYER_REGEN_DISABLED() if db then shine(true) end end
 
 -- Town has its own timer, so it tells you again even if you were told on the way there.
+local syncResting
 do
     local wasResting, lastTown = false, -math.huge
+    function syncResting()
+        local resting = inTown()
+        if resting ~= wasResting then resetBanner() end
+        wasResting = resting
+    end
     function handlers.PLAYER_UPDATE_RESTING()
-        local resting = IsResting()
+        local resting = inTown()
         if resting ~= wasResting then resetBanner() end
         if resting and not wasResting and db and db.lowBanner and GetTime() - lastTown > 300 and remind(20) then lastTown = GetTime() end
         wasResting = resting
@@ -2782,7 +2962,7 @@ do -- the button can move, or its page can turn when you change form
     handlers.UPDATE_BONUS_ACTIONBAR = lookAgain
     function handlers.ACTIONBAR_SLOT_CHANGED()
         showKeys()
-        lookAgain()
+        if db and db.buffFood == "unfed" then lookAgain() end
     end
     handlers.UPDATE_BINDINGS = showKeys
 end
@@ -2848,11 +3028,51 @@ handlers.PLAYER_LEVEL_UP = readAgain
 handlers.ZONE_CHANGED_NEW_AREA = readAgain
 handlers.SKILL_LINES_CHANGED = readAgain
 
-for event in pairs(handlers) do events:RegisterEvent(event) end
-
 -- Only yours, because this one happens constantly.
 function handlers.UNIT_AURA()
     if db and db.buffFood == "unfed" and not InCombatLockdown() and isWellFed() ~= fed then queue() end
 end
-events:RegisterUnitEvent("UNIT_AURA", "player")
+
+do
+    local OPTIONAL = {
+        UNIT_AURA = true,
+        PLAYER_REGEN_DISABLED = true,
+        ACTIONBAR_PAGE_CHANGED = true,
+        UPDATE_BONUS_ACTIONBAR = true,
+        PLAYER_UPDATE_RESTING = true,
+    }
+    for event in pairs(handlers) do
+        if not OPTIONAL[event] then events:RegisterEvent(event) end
+    end
+
+    local buffEventsOn, restEventOn = false, false
+    function syncOptionalEvents()
+        if not db then return end
+        local wantBuff = db.buffFood == "unfed"
+        if wantBuff ~= buffEventsOn then
+            buffEventsOn = wantBuff
+            if wantBuff then
+                events:RegisterUnitEvent("UNIT_AURA", "player")
+                events:RegisterEvent("PLAYER_REGEN_DISABLED")
+                events:RegisterEvent("ACTIONBAR_PAGE_CHANGED")
+                events:RegisterEvent("UPDATE_BONUS_ACTIONBAR")
+            else
+                events:UnregisterEvent("UNIT_AURA")
+                events:UnregisterEvent("PLAYER_REGEN_DISABLED")
+                events:UnregisterEvent("ACTIONBAR_PAGE_CHANGED")
+                events:UnregisterEvent("UPDATE_BONUS_ACTIONBAR")
+            end
+        end
+        local wantRest = db.lowBanner == true
+        if wantRest ~= restEventOn then
+            restEventOn = wantRest
+            if wantRest then
+                syncResting()
+                events:RegisterEvent("PLAYER_UPDATE_RESTING")
+            else
+                events:UnregisterEvent("PLAYER_UPDATE_RESTING")
+            end
+        end
+    end
+end
 events:SetScript("OnEvent", function(_, event, ...) handlers[event](...) end)

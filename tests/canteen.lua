@@ -160,6 +160,7 @@ local function widget(kind)
             s.radios[text] = set if is() then assert(not s.text, "two chosen") s.text = text end return { SetTooltip = function(_, f) s.tips[text] = f end } end }) end,
         RegisterEvent = function(s, event) s.registered = s.registered or {} s.registered[event] = true end,
         RegisterUnitEvent = function(s, event, unit) s.registered = s.registered or {} s.registered[event] = unit end,
+        UnregisterEvent = function(s, event) if s.registered then s.registered[event] = nil end end,
         SetTexture = function(s, v) s.texture = v end,
         SetEnabled = function(s, v) assert(type(v) == "boolean") s.enabled = v end, GetParent = function(s) return s.madeIn end,
         GetFrameLevel = function() return 1 end, GetRight = function(s) return s.right or 500 end, GetLeft = function(s) return s.left or 0 end, IsShown = function(s) return s.shown end, GetStringWidth = function() return 80 end, GetStringHeight = function(s) return 12 + 22 * select(2, s.text:gsub("\n", "")) end, SetSize = function(s, x, y) s.size = { x, y } end,
@@ -184,9 +185,19 @@ local function widget(kind)
 end
 UIParent, GameTooltip = widget(), widget()
 local tabNow function PanelTemplates_SetNumTabs(w, n) assert(#w.Tabs == n) end function PanelTemplates_SetTab(w, id) tabNow = id end
-local wellFed, hidden = false, false
+local wellFed, hidden, sleepingBag = false, false, false
 C_Secrets = { ShouldAurasBeSecret = function() return hidden end }
-C_UnitAuras = { GetAuraDataBySpellName = function(unit, name, filter) assert(unit == "player" and filter == "HELPFUL" and not combat) if name == "Well Fed" and wellFed then return { expirationTime = type(wellFed) == "number" and wellFed or nil } end end }
+C_UnitAuras = {
+    GetAuraDataBySpellName = function(unit, name, filter)
+        assert(unit == "player" and filter == "HELPFUL" and not combat)
+        if name == "Well Fed" and wellFed then return { expirationTime = type(wellFed) == "number" and wellFed or nil } end
+        if name == "Resting" and sleepingBag == "name" then return { spellId = 1331671, name = "Resting", duration = 0 } end
+    end,
+    GetPlayerAuraBySpellID = function(id)
+        assert(not combat)
+        if id == 1331671 and sleepingBag == true then return { spellId = 1331671, name = "Resting", duration = 0 } end
+    end,
+}
 local firstAid, opened = true, 0
 function GetProfessions() return nil, 3, nil, nil, 5, firstAid and 6 or nil end
 function GetProfessionInfo(i) return "x", 1, 1, 1, 1, 1, ({ [3] = 393, [5] = 185, [6] = 129 })[i] end
@@ -463,7 +474,8 @@ local tipTitle, tipText
 do -- the tabs
     local pages = CanteenFrame.pages
     check(tabNow == 1 and pages[1].shown and not pages[2].shown, "starts on the buttons")
-    CanteenFrame.Tabs[2].scripts.OnClick() check(tabNow == 2 and pages[2].shown and not pages[1].shown, "the other tab")
+    check(pages[3].refresh == nil, "Don't Use tab builds lazily on first visit")
+    CanteenFrame.Tabs[2].scripts.OnClick() check(tabNow == 2 and pages[2].shown and not pages[1].shown and pages[3].refresh == nil, "the other tab")
     CanteenFrame.Tabs[1].scripts.OnClick() check(tabNow == 1 and pages[1].shown, "and back")
     do local was for i, h in ipairs(all[5].heads) do was = all[i].icon.texture check(was ~= nil and h.icon.texture == was, "same icon as its button " .. i) end end
     local function y(i) return all[5].settings[i].frame.at[3] end check(y(1) == y(3) and y(3) == y(5) and y(2) == y(4) and y(2) == y(1) - 26, "three columns, two rows")
@@ -630,7 +642,8 @@ do -- only when not Well Fed
     local function names() local n = {} for _, r in ipairs(P.rows) do n[#n + 1] = r.name.text end return table.concat(n, ", ") end
     check(names() == "Stamina, Strength, Agility, Attack power, Critical strike, Armor, Spell damage, Healing power, Intellect, Spirit, Don't Eat, Fishing", "every buff: " .. names())
     check(is_order(eatS, 1) == "1.  Steak (5) = 600 health  +25 Strength, +10 Stamina / 2.  Bisque (5) = 665 health  +5 Stamina / 3.  Lollipop (5) = 73 health  +2 Stamina, +2 Spirit / 4.  Squid (5) = 900 health  +1% Critical strike / 5.  Stew (5) = 2,000 health  Well Fed / 6.  Rockscale Cod (5) = 874 health", "the order: " .. tostring(is_order(eatS, 1)))
-    local function move(a, b) mouse = a P.rows[a].scripts.OnDragStart(P.rows[a]) check(P.ghost.shown and P.rows[a].alpha == 0.4, "picked up") mouse = b P.ghost.scripts.OnUpdate(P.ghost) P.rows[a].scripts.OnDragStop(P.rows[a]) pass(1) check(not P.ghost.shown and P.rows[math.max(1, math.min(b, 12))].alpha == 1, "put down") end
+    check(P.ghost.scripts.OnUpdate == nil, "drag ghost has no idle OnUpdate before pickup")
+    local function move(a, b) mouse = a P.rows[a].scripts.OnDragStart(P.rows[a]) check(P.ghost.shown and P.ghost.scripts.OnUpdate ~= nil and P.rows[a].alpha == 0.4, "picked up") mouse = b P.ghost.scripts.OnUpdate(P.ghost) P.rows[a].scripts.OnDragStop(P.rows[a]) pass(1) check(not P.ghost.shown and P.ghost.scripts.OnUpdate == nil and P.rows[math.max(1, math.min(b, 12))].alpha == 1, "put down") end
     move(10, 1) check(names():find("^Spirit, Stamina, Strength") and names():find("Intellect, Don't Eat, Fishing$"), "dragged up: " .. names()) eats(9005, "Spirit first")
     move(1, 10) check(names():find("^Stamina, Strength") and names():find("Spirit, Don't Eat, Fishing$"), "dragged down: " .. names()) eats(9003, "Stamina again")
     bags(9001, 4594) eats(4594, "Fishing is one you don't want") bags(9001, 9002, 9003, 9004, 9005, 9006, 4594) move(12, 1) check(names():find("Spirit, Don't Eat$"), "nothing left under it: " .. names()) eats(9001, "Fishing first") move(5, 5) check(names():find("^Fishing, Stamina"), "put back where it was") move(3, 40) check(names():find("Spirit, Don't Eat, Strength$"), "past the end is last: " .. names()) move(12, -5) check(names():find("^Strength, Fishing"), "past the top is first")
@@ -638,7 +651,7 @@ do -- only when not Well Fed
     bags(9001, 9003) eats(9003, "Strength is first now") move(2, 1) eats(9001, "then Fishing") CanteenDB.lowFood = 33
     P.reset.scripts.OnClick(P.reset) pass(1) check(names():find("^Strength, Agility, Stamina") and names():find("Spirit, Don't Eat, Fishing$") and P.shown and CanteenDB.buffOrder == nil, "its own reset: " .. names()) eats(9003, "and the button follows") check(CanteenDB.lowFood == 33 and CanteenDB.buffFood == "unfed", "nothing else is reset") CanteenDB.lowFood = 20
     move(2, 1)
-    mouse = 1 P.rows[1].scripts.OnDragStart(P.rows[1]) P:Hide() check(not P.ghost.shown, "closing it while dragging puts it down") button.scripts.OnClick(button) check(P.shown, "opens again") button.scripts.OnClick(button) check(not P.shown, "the button closes it too") button.scripts.OnClick(button)
+    mouse = 1 P.rows[1].scripts.OnDragStart(P.rows[1]) P:Hide() check(not P.ghost.shown and P.ghost.scripts.OnUpdate == nil, "closing it while dragging puts it down") button.scripts.OnClick(button) check(P.shown, "opens again") button.scripts.OnClick(button) check(not P.shown, "the button closes it too") button.scripts.OnClick(button)
     fire("PLAYER_LOGIN") pass(3) check(CanteenDB.buffFood == "unfed" and CanteenDB.buffOrder[1] == "agility" and #CanteenDB.buffOrder == 12, "both are kept after a reload")
     CanteenDB.buffNever, CanteenDB.buffRole = nil, nil CanteenDB.buffOrder = { "spirit", "luck", "spirit" } fire("PLAYER_LOGIN") pass(3) check(table.concat(CanteenDB.buffOrder, " "):find("^spirit strength agility stamina.* never fishing$") and #CanteenDB.buffOrder == 12, "mends a broken list")
     CanteenDB.buffNever, CanteenDB.buffRole = nil, nil CanteenDB.buffOrder = nil fire("PLAYER_LOGIN") pass(3)
@@ -833,6 +846,13 @@ bag = { { 1708, 20 }, { 8077, 1 }, { 4594, 6 }, { 3827, 3 } } fire("BAG_UPDATE_D
 town() check(shown() == "Healing potions: none", "ran out, and water counts together: " .. tostring(shown())) pass(400)
 click("eatFight", "none") town() check(not shown(), "potions the button doesn't use don't count") pass(400)
 click("eatFight", "healing") pass(400) combat = true town() check(not shown(), "never in combat") combat = false fire("PLAYER_REGEN_ENABLED") pass(1)
+-- Portable sleeping bag (Cozy Sleeping Bag, Resting aura 1331671) doesn't count as town.
+pass(400) resting = false fire("PLAYER_UPDATE_RESTING")
+sleepingBag = true resting = true fire("PLAYER_UPDATE_RESTING") check(not shown(), "sleeping bag Resting aura 1331671 doesn't pop town banner")
+resting = false fire("PLAYER_UPDATE_RESTING")
+sleepingBag = "name" resting = true fire("PLAYER_UPDATE_RESTING") check(not shown(), "sleeping bag Resting name fallback doesn't pop town banner")
+sleepingBag = false resting = false fire("PLAYER_UPDATE_RESTING")
+pass(400) resting = true fire("PLAYER_UPDATE_RESTING") check(shown() == "Healing potions: none", "real town still pops after leaving sleeping bag: " .. tostring(shown())) pass(12)
 
 -- Any time out of combat: once when low, again only after restocking.
 resting = false fire("PLAYER_UPDATE_RESTING")
@@ -1013,12 +1033,16 @@ do
     hit(5512) want("Health", TIP .. "/use [combat] item:1710\n/use [nocombat] item:" .. other, "a healthstone") check(eatS.rows[3].what.text:find("turned off", 1, true) or eatS.rows[2].what.text:find("turned off", 1, true), "says why")
     hit(1710) want("Health", TIP .. "/use [combat] item:929\n/use [nocombat] item:" .. other, "a potion") hit(8544) want("Bandage", "#showtooltip", "a bandage")
     CanteenDB.buffFood = "always" bags(best, other, 1708) want("Health", TIP .. "/use [nocombat] item:" .. other, "whatever the buff food setting is") CanteenDB.buffFood = "never"
-    -- Gone and back again.
-    bags(other, 1708) check(icons():find(best .. "x") and icons():find("8544x"), "still listed when you have none: " .. icons()) local gone for _, b in ipairs(page.rows) do if b.shown and b.entry.id == best then gone = b end end check(gone.number.text == "" and gone.icon.texture ~= nil and gone.name.text == ITEMS[best][1] and gone.why.text == "none in your bags", "with its name and icon")
-    bags(best, other, 1708) check(icons():find(best .. "x"), "still off when you get more: " .. icons()) want("Health", TIP .. "/use [nocombat] item:" .. other, "and still not eaten")
+    -- Gone and back again: remembered in db.skipped, hidden from Don't Use while not in your bags.
+    bags(other, 1708) check(not icons():find(best .. "x") and not icons():find("8544x") and icons() == other .. " 1708", "hidden while not in your bags: " .. icons())
+    check(CanteenDB.skipped[best] ~= nil and CanteenDB.skipped[8544] ~= nil, "still remembered while gone")
+    bags(best, other, 1708) check(icons():find(best .. "x"), "reappears crossed out when you get more: " .. icons()) want("Health", TIP .. "/use [nocombat] item:" .. other, "and still not eaten")
     fire("PLAYER_LOGIN") fire("PLAYER_ENTERING_WORLD") pass(3) want("Health", TIP .. "/use [nocombat] item:" .. other, "still off after a reload") check(CanteenDB.skipped[best] and CanteenDB.skipped[best].group == 1, "saved")
     hit(other) check(eatS.rows[1].what.text:find("turned off", 1, true) or eatS.rows[1].what.text:find("Food", 1, true), "all your food is off: " .. eatS.rows[1].what.text) want("Health", TIP:gsub("\n$", ""), "so the button does nothing")
-    sounds = 0 hit(other) check(sounds == 1, "a sound for turning an item on: " .. sounds) for id in pairs({ [best] = 1, [5512] = 1, [1710] = 1, [8544] = 1 }) do check(CanteenDB.skipped[id] ~= nil, "off until clicked: " .. id) hit(id) end
+    sounds = 0 hit(other) check(sounds == 1, "a sound for turning an item on: " .. sounds)
+    bags(best, other, 1708, 5512, 1710, 8544)
+    for id in pairs({ [best] = 1, [5512] = 1, [1710] = 1, [8544] = 1 }) do check(CanteenDB.skipped[id] ~= nil, "off until clicked: " .. id) hit(id) end
+    bags(best, other, 1708)
     check(next(CanteenDB.skipped) == nil and not icons():find("x"), "all back on: " .. icons()) want("Health", TIP .. "/use [nocombat] item:" .. best, "back to the best") check(icons() == "4594 4601 1708" or icons() == "4601 4594 1708", "and only what you carry: " .. icons())
     combat = true hit(best) check(icons():find(best .. "x"), "goes gray right away in combat") want("Health", TIP .. "/use [nocombat] item:" .. best, "but the button waits") combat = false fire("PLAYER_REGEN_ENABLED") pass(1) want("Health", TIP .. "/use [nocombat] item:" .. other, "until it ends") hit(best)
     local many = {} for id = 9201, 9212 do ITEMS[id] = { "Bread " .. id, 0, 5, "Use: Restores " .. id .. " health over 27 sec.  " .. MEAL .. "eating." } many[#many + 1] = id end local resized = false CanteenFrame.SetHeight = function() resized = true end bags(unpack(many)) local b = page.rows
@@ -1046,7 +1070,19 @@ do
         CanteenDB.buffNever, CanteenDB.buffRole = nil, nil CanteenDB.buffFood, CanteenDB.buffOrder = "unfed", nil fire("PLAYER_LOGIN") pass(3) bags(4594, 9301, 9302)
         check(shows(9301) == " Catfish (5) = Fishing off" and icons():find("9301x") and shows(9302):find("^1%. Clams"), "says it's Fishing: " .. shows(9301) .. ", " .. shows(9302))
         check(tip(9301) == "Skipped, because Fishing is under Don't Eat in your buff order. / Click to open your buff order.", "and the tooltip says where: " .. tostring(line))
-        if CanteenBuffOrder.shown then CanteenBuffOrder:Hide() end hit(9301) check(CanteenBuffOrder.shown and CanteenDB.skipped[9301] == nil and page.shown, "clicking opens the buff order") hit(9301) check(not CanteenBuffOrder.shown, "and closes it")
+        if CanteenBuffOrder.shown then CanteenBuffOrder:Hide() end hit(9301)
+        local fishRow = CanteenBuffOrder.rows[12]
+        check(CanteenBuffOrder.shown and CanteenDB.skipped[9301] == nil and page.shown, "clicking opens the buff order")
+        check(fishRow.hint and fishRow.hint.shown and fishRow.hint.lit_now and CanteenBuffOrder.rows[1].hint == nil, "and pulses only the disabled Fishing row lazily")
+        hit(9301) check(not CanteenBuffOrder.shown and not fishRow.hint.shown and not fishRow.hint.lit_now, "closing stops the pulse")
+        hit(9301) check(fishRow.hint.shown and fishRow.hint.lit_now, "reopening pulses again")
+        pass(3.5) check(not fishRow.hint.shown and not fishRow.hint.lit_now, "and stops on its own after 3 seconds")
+        hit(9301) hit(9301)
+        local oldCursor = GetCursorPosition
+        GetCursorPosition = function() return 50, CanteenBuffOrder.list:GetTop() - 11.5 * 22 end
+        fishRow.scripts.OnDragStart(fishRow) check(not fishRow.hint.shown and not fishRow.hint.lit_now, "picking up the row stops the pulse") fishRow.scripts.OnDragStop(fishRow)
+        GetCursorPosition = oldCursor
+        CanteenBuffOrder:Hide()
         local function aura(on) wellFed = on fire("UNIT_AURA", "player") pass(1) end aura(true) check(shows(9302):find("= already Well Fed$") and tip(9302) == "Not used right now, because you're Well Fed. / Click to stop using this." and shows(9301):find("Fishing off"), "once Well Fed: " .. shows(9302) .. ", " .. tostring(line)) aura(false)
         hit(9302) check(shows(9302):find("+5 Stamina", 1, true) and tip(9302) == "Turned off. Click to use it again.", "one you clicked: " .. tostring(line)) hit(9302)
         GameTooltip.AddLine = old CanteenDB.buffFood = "never" pass(1)
@@ -1443,6 +1479,30 @@ do
     check(#migrated == 5 and migrated[2].macro == "bandage", "migrated Rogue omits Mana section")
     CanteenDB.stealthEat = "bogus" fire("PLAYER_LOGIN") pass(3)
     check(CanteenDB.stealthEat == false, "invalid stealthEat still resets to false")
+end
+
+-- Optional buff-food and low-supplies events register and unregister dynamically with settings.
+do
+    local sections = loadHideProfile("MAGE", "Human", {})
+    check(not watcher.registered.UNIT_AURA and not watcher.registered.PLAYER_REGEN_DISABLED
+        and not watcher.registered.ACTIONBAR_PAGE_CHANGED and not watcher.registered.UPDATE_BONUS_ACTIONBAR
+        and not watcher.registered.PLAYER_UPDATE_RESTING, "default settings leave optional events unregistered")
+    sections[1].settings[1].dropdown.radios["When I'm not Well Fed"]() pass(1)
+    check(watcher.registered.UNIT_AURA == "player" and watcher.registered.PLAYER_REGEN_DISABLED
+        and watcher.registered.ACTIONBAR_PAGE_CHANGED and watcher.registered.UPDATE_BONUS_ACTIONBAR,
+        "unfed buff food registers Well Fed and shine events")
+    sections[1].settings[1].dropdown.radios["Never"]() pass(1)
+    check(not watcher.registered.UNIT_AURA and not watcher.registered.PLAYER_REGEN_DISABLED
+        and not watcher.registered.ACTIONBAR_PAGE_CHANGED and not watcher.registered.UPDATE_BONUS_ACTIONBAR,
+        "turning off unfed unregisters Well Fed and shine events")
+    local bannerCheck = sections[4].settings[1].check
+    bannerCheck.scripts.OnClick(bannerCheck) pass(1)
+    check(watcher.registered.PLAYER_UPDATE_RESTING, "enabling low supplies banner registers PLAYER_UPDATE_RESTING")
+    bannerCheck.scripts.OnClick(bannerCheck) pass(1)
+    check(not watcher.registered.PLAYER_UPDATE_RESTING, "disabling low supplies banner unregisters PLAYER_UPDATE_RESTING")
+    check(CanteenFrame.pages[3].refresh == nil, "fresh window still defers Don't Use build")
+    CanteenFrame.Tabs[3].scripts.OnClick()
+    check(type(CanteenFrame.pages[3].refresh) == "function", "clicking Don't Use builds it on demand")
 end
 
 realPrint(("%d checks: %s"):format(checks, fails == 0 and "ALL PASSED" or fails .. " FAILED"))

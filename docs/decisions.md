@@ -23,7 +23,7 @@ Plenty of addons keep "best food" macros up to date, and a few also switch in co
 - **Items are read from their descriptions, not a list of IDs.** New items work without an update. The cost is that it only works in English.
 - **Buff food is off until you turn it on.** People save it. With "When I'm not Well Fed", it goes by the buff and not by how much it restores, and counts the buff as gone in its last 30 seconds.
 - **The buff order starts from your talents.** If Forever Leveling BiS is installed, its numbers are used instead. It's optional, and Canteen has to work without it.
-- **Don't Use remembers items** after they leave your bags, until you turn them back on.
+- **Don't Use remembers items** after they leave your bags, until you turn them back on—but only lists what's currently in your bags so old items don't clutter the tab or vanish unexpectedly when re-enabled.
 
 ## How it looks and talks
 
