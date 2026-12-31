@@ -101,40 +101,6 @@ jobs:
             echo "EOF_GEMINI_CTX"
           } >> "$GITHUB_OUTPUT"
 
-      - name: Check Gemini API connectivity
-        env:
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
-        run: |
-          set -uo pipefail
-          fmt='http=%{http_code} ip=%{remote_ip} dns=%{time_namelookup}s tcp=%{time_connect}s tls=%{time_appconnect}s ttfb=%{time_starttransfer}s total=%{time_total}s\n'
-
-          echo "=== 1. DNS + TLS probe (no auth) IPv4 ==="
-          curl -4 -sS --max-time 10 -o /dev/null -w "$fmt" "https://generativelanguage.googleapis.com/" || true
-
-          echo "=== 2. DNS + TLS probe (no auth) IPv6 ==="
-          curl -6 -sS --max-time 10 -o /dev/null -w "$fmt" "https://generativelanguage.googleapis.com/" || true
-
-          echo "=== 3. GET /v1beta/models (IPv4) ==="
-          resp=$(curl -4 -sS --max-time 15 -w "\n$fmt" \
-            -H "x-goog-api-key: ${GEMINI_API_KEY}" \
-            "https://generativelanguage.googleapis.com/v1beta/models?pageSize=100" 2>&1) || true
-          echo "$resp" | tail -n 2
-          echo "$resp" | grep -oE '"name": "models/[^"]+"' | grep -E 'helium|3\.8-flash|3\.5-flash|4-neon|4-carbon|hydrogen' | head -n 20 || true
-
-          for m in "${GEMINI_MODEL:-gemini-helium}" gemini-3.8-flash gemini-3.5-flash-lite; do
-            echo "=== 4. POST ${m}:generateContent (IPv4, 20s) ==="
-            out=$(curl -4 -sS --max-time 20 -w "\n$fmt" \
-              -H "Content-Type: application/json" \
-              -H "x-goog-api-key: ${GEMINI_API_KEY}" \
-              -d '{"contents":[{"parts":[{"text":"Reply with OK"}]}]}' \
-              "https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent" 2>&1) || true
-            echo "$out" | head -c 400
-            echo
-          done
-          echo "=== Done ==="
-          exit 1
-
       - name: Run Gemini pull request review
         uses: google-github-actions/run-gemini-cli@f77273f4c914e4bf38440cf36a0369cb64a37489 # v0.1.22
         env:
