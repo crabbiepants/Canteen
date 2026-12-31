@@ -81,6 +81,15 @@ Don't just report that it failed—diagnose **why** (check the exact error text 
 
 If permissions or corporate policy still prevent automated capture, ask the user to press **Print Screen** in WoW (saves to `_forever_/Screenshots`) or take a manual snip (`Cmd+Shift+4` on macOS, `Win+Shift+S` on Windows), then open that file with the Read tool.
 
+## What to check in the picture
+
+Every time you inspect a capture, check:
+
+- **Alignment:** icons, labels, dropdowns, checkboxes, columns, and right-side buttons line up cleanly along their grid axes.
+- **Padding:** comfortable breathing room between text and button, dropdown, input-box, and window borders—no cramped labels against arrows or edges.
+- **No clipping:** no text, icon, tooltip, glow, or bottom row cut off, overlapping a divider/border, or colliding with a neighbor.
+- **Logical flow:** sections and controls read cleanly top-to-bottom and left-to-right (what the button uses now → settings → secondary actions), and look native to WoW Forever.
+
 ## Rules
 
 - Only look. Never send clicks, keys or commands to the game.

@@ -45,7 +45,12 @@ Read the changes and list only the pictures they affect. A changed calculation o
 
 ## 3. Compare
 
-Open the old and new pictures and compare by eye. Different items, counts and scenery don't matter, so don't compare pixels. Look for text, buttons, layout and colors that changed.
+Open the old and new pictures and compare by eye. Different items, counts and scenery don't matter, so don't compare pixels. Look for text, buttons, layout and colors that changed, and verify visual polish:
+
+- Elements line up cleanly across rows and columns.
+- Reasonable padding between text and button, dropdown, input, and panel borders.
+- Nothing is cut off, clipped, or overlapping (including across different class/race layouts).
+- Sections and controls follow a clear, logical flow and match WoW Forever's native look.
 
 - **Looks the same:** keep the old one.
 - **Looks different:** show the user both, and say what changed in a line.

@@ -40,6 +40,7 @@ Two skills are plain instructions any tool can follow. If yours doesn't load the
 If it can't be done with what Blizzard supports, say so and leave it out. Don't work around it.
 
 - Build with Blizzard's own templates, fonts, textures and dialogs, such as `ButtonFrameTemplate`, `PanelTabButtonTemplate`, `UIPanelButtonTemplate`, `WowStyle1DropdownTemplate`, `StaticPopupDialogs` and `GameFont*`. It should look like it came with the game.
+- Follow Blizzard's WoW Forever UI design cues: keep elements aligned on a consistent grid, leave comfortable breathing room between text and button/input borders (standard 22px button height, 8–12px panel insets, never cramming labels against arrows or frames), make sure nothing clips or gets cut off across class/race variants, and keep controls in a clear, logical top-to-bottom flow (what the button does → how it behaves → secondary actions).
 - No libraries, custom skins or bundled fonts.
 - Never replace or overwrite Blizzard functions or frames. Use `hooksecurefunc` or `HookScript`, and only when there's no event or API for it.
 - Never mutate, hook, or parent directly onto Blizzard's action buttons themselves. Keep glows as our own overlay frames parented to the button's parent bar (`button:GetParent()`, falling back to `UIParent`) so they hide and fade with the action bar.
@@ -66,6 +67,21 @@ If it can't be done with what Blizzard supports, say so and leave it out. Don't 
 - Comments say why, in plain words, and stay short.
 - Saved settings must keep working after an update. If one changes, convert the old value in `PLAYER_LOGIN`.
 - Fix the cause, not the symptom. Delete code that's no longer used.
+
+## Performance and memory
+
+Keep CPU, memory, and garbage collection low—especially during combat, looting, aura churn, and idle play.
+
+- **Build and load lazily:** Don't create frames, tabs, textures, or feature state until actually needed. Build windows, panels, and heavy tabs on first open/show (like `buildWindow`/`buildOrderPanel`, FishingCompanion's deferred `buildCustomPage` / lazy `MapCard`, and Formwise's lazy `OnShow` options pages), and never create widgets or run lookups for features/classes/races that don't apply.
+- **Keep GC pressure low in hot paths:** Avoid throwaway tables (`ipairs({ a, b })`, `{ unpack(...) }`, `pairs({ ... })`) and per-call closures inside frequent event handlers or refreshes. Hoist constant tables to module scope (like Formwise's `ROUNDED_CORNERS`), unroll tiny fixed-element loops, and update cached/scratch tables in place (like Formwise's `anchorRects` and cached callbacks).
+- **Cache smartly, invalidate cleanly:** Fast-reject irrelevant items via `C_Item.GetItemInfoInstant` before reading tooltips, cache expensive WoW API lookups (like item descriptions in `known` or Formwise's cached trait `nodeID`), and clear stale cache entries unconditionally on state-change events without rebuilding unaffected data.
+- **Dispose of timers, scripts, events, and animations properly:**
+  - Prefer native `AnimationGroup`s (stopped when hidden or inactive, like Formwise's `Combo.lua`) over `OnUpdate`. Whenever `OnUpdate` is used, detach it (`SetScript("OnUpdate", nil)`, like FishingCompanion's `Overlay.lua`) the moment it finishes.
+  - Cancel and `nil` out `C_Timer.NewTimer` / `C_Timer.NewTicker` handles when replaced, hidden, or finished (like FishingCompanion's `sessionTimer`/`releaseTimer`/`tourneyTicker` and Formwise's self-stopping on-demand tickers).
+  - Register events only when relevant—gate by class, race, and enabled settings (dynamically registering/unregistering optional events as settings toggle, like Formwise, and unregistering one-shot startup events like `ADDON_LOADED`).
+  - Reuse pooled UI rows/frames (hiding extras) instead of creating new frames or textures on each refresh.
+- **Avoid inefficient loops and no-op work:** Bucket/filter in a single pass instead of repeated `O(n²)` scans or copying whole lists per category; hoist loop invariants; skip hidden tabs/windows and unchanged updates early (like Formwise's `Options.Refresh` skipping hidden pages and `SPELLS_CHANGED` skipping no-op refreshes).
+- **Measure and report optimizations:** Verify CPU and memory wins with an in-Lua before/after benchmark (`os.clock()` plus `collectgarbage("collect")`, `collectgarbage("stop")`, and `collectgarbage("count")`, as in `Formwise/tests/standalone/test_formwise.lua`), and report clear before/after numbers (time, memory/allocations, and hot API call counts) back to the owner.
 
 ## Words people see
 
