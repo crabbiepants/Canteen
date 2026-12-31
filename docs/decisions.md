@@ -47,12 +47,3 @@ Plenty of addons keep "best food" macros up to date, and a few also switch in co
 | Check boxes for the shine and for locking the banner | Settings nobody needs |
 | One-press powershift macros | They can leave the action bar stuck |
 | Selling junk | Every other addon does it. This one doesn't |
-
-## Other people's addons
-
-Looking at how others solve something is fine if their license allows it. Never copy their code. Some licenses forbid AI use, so check before opening the files.
-
-## Testing policy
-
-- **Standalone Lua tests stay separate from client simulation.** The fast pretend-WoW checks cover the full race/class matrix, choices and macro plans; `wow-ui-sim` smoke tests cover TOC loading, client-facing globals, the active profile's hide controls and SavedVariables under `tests/*.lua`.
-- **Simulation does not replace WoW Forever.** A default Retail `wow-ui-sim` result is a smoke check, not proof of Forever compatibility. Client-specific APIs, combat protection, assets and edge cases still get a live check in the Forever game.
