@@ -1,8 +1,8 @@
 # Canteen
 
-A World of Warcraft addon for WoW Forever (Interface 16001, Lua 5.1). It keeps three macros, for health, mana and bandages, pointed at the best consumables in your bags.
+A World of Warcraft addon for WoW Forever (Interface 16001, Lua 5.1). It keeps up to three macros—health, mana (for mana-using classes) and bandages—pointed at the best consumables in your bags (Rogues and Warriors omit Mana).
 
-It does one thing and does it well. Setup is: drag three icons to your bars. Keep it that way.
+It does one thing and does it well. Setup is: drag the icons to your bars. Keep it that way.
 
 ## Start here
 
@@ -19,7 +19,7 @@ Two skills are plain instructions any tool can follow. If yours doesn't load the
 - `.cursor/skills/see-game/SKILL.md`: take a picture of the running game to check how something looks.
 - `.cursor/skills/update-pictures/SKILL.md`: keep the pictures in the readme and on CurseForge up to date.
 
-`CLAUDE.md` only points here, so change this file and not that one. `.cursor/permissions.json` tells Cursor what it can do without asking. In any other tool, the rules here are what counts.
+`CLAUDE.md` and `.github/copilot-instructions.md` only point here, so change this file and not those. `.cursor/permissions.json` tells Cursor what it can do without asking. In any other tool, the rules here are what counts.
 
 ## Working with the owner
 
@@ -30,9 +30,10 @@ Two skills are plain instructions any tool can follow. If yours doesn't load the
 
 ## Before you add anything
 
-- Does it help someone eat, drink, heal or restock with these buttons? If not, it doesn't belong here. No junk selling, no unit frames, no extras.
-- Can it work without a setting? A good default beats an option. Ask before adding a setting, a tab or a window.
-- Ask before you remove or change how something works for people already using it.
+- **Critique every feature against the goal:** Is it simple, native-looking, and simple to use? Put yourself in the shoes of a player expecting consistent, do-everything buttons for more HP, more Mana, and bandages (channeled healing with its own cooldown), plus an optional restocking alert (off by default). If it doesn't help someone eat, drink, heal or restock with these buttons, it doesn't belong here. No junk selling, no unit frames, no extras.
+- **Can it work without a setting?** A good default beats an option. Ask before adding a setting, a tab or a window.
+- **Backward compatibility is paramount:** Never change existing addon behavior just because of a new feature. Any behavior change without user opt-in is a breaking change—ask before changing or removing how something works for existing players, default new behavior-changing options off, and migrate saved settings cleanly in `PLAYER_LOGIN`.
+- **Stop scope creep:** Stay focused on the current feature. If the work starts going off the rails, pause, call back to the owner, and suggest a separate future story instead of bloating the current focus.
 
 ## Native, no hacks
 
@@ -41,20 +42,20 @@ If it can't be done with what Blizzard supports, say so and leave it out. Don't 
 - Build with Blizzard's own templates, fonts, textures and dialogs, such as `ButtonFrameTemplate`, `PanelTabButtonTemplate`, `UIPanelButtonTemplate`, `WowStyle1DropdownTemplate`, `StaticPopupDialogs` and `GameFont*`. It should look like it came with the game.
 - No libraries, custom skins or bundled fonts.
 - Never replace or overwrite Blizzard functions or frames. Use `hooksecurefunc` or `HookScript`, and only when there's no event or API for it.
-- Never touch action buttons themselves. The glow is our own frame on top.
+- Never mutate, hook, or parent directly onto Blizzard's action buttons themselves. Keep glows as our own overlay frames parented to the button's parent bar (`button:GetParent()`, falling back to `UIParent`) so they hide and fade with the action bar.
 - No one-press powershift macros. They can leave the action bar stuck.
 - No tricks to get around combat lockdown, protected functions or secret values.
 - Follow Blizzard's addon policy: free, readable code, no ads or donation requests in the game.
 
 ## Working with the API
 
-- Check that a function, event or template exists in Forever before using it. Retail and Classic guides are often wrong here. Blizzard's code for Forever is on the `forever` branch of https://github.com/Gethe/wow-ui-source, with the API docs in `Interface/AddOns/Blizzard_APIDocumentationGenerated`.
-- If you can't confirm something, say so. Don't guess at an API, item or spell ID.
+- This is **WoW Forever**, not Classic or Retail. Never assume APIs, events, templates, spells, items or stats behave like Classic or Retail. WoW Forever changes often with updates, so verify against a current Forever reference before using anything—check the `forever` branch of https://github.com/Gethe/wow-ui-source (with API docs in `Interface/AddOns/Blizzard_APIDocumentationGenerated`) and confirm in the live Forever game.
+- If you can't confirm something, say so. Don't guess at an API, item, spell ID or stat.
 - Macros can't change in combat. Work everything out before the fight, and check `InCombatLockdown()` before writing a macro or doing anything protected.
 - Some values are secret in combat. Check with `issecretvalue` before comparing or doing math on them.
-- Item data can load late. Ask for it and wait for the event. Don't assume it's there.
+- Item and spell data can load late (and tooltip `"Use:"` lines can lag behind). Ask for it, wait for the event (`ITEM_DATA_LOAD_RESULT` / `SPELL_DATA_LOAD_RESULT`), and don't assume it's there.
 - Prefer events to polling. Bunch up busy events with `queue()` or a short `C_Timer.After`. `OnUpdate` is only for while something is being dragged.
-- Use IDs instead of names where you can, since names change with the language. Reading item descriptions is the exception, and only works in English.
+- Use IDs instead of names where you can, since names change with the language. Reading item descriptions (and a few English spell/aura lookups like `"Well Fed"` and hide/racial spells) is the exception, and only works in English.
 
 ## Code
 
@@ -85,18 +86,20 @@ lua tests/canteen.lua MAGE
 
 - Every fix or new behavior gets a check in `tests/canteen.lua`.
 - The tests use a pretend WoW, so passing doesn't prove it works in the game. Say what still needs trying there.
+- `bun run test` or `bun run test:lua` runs both standalone Lua checks. CI (`.github/workflows/lua-tests.yml`) also runs `luac5.1 -p` syntax checks across `Canteen.lua`, `tests/canteen.lua` and `tests/load.lua`.
 - `tests/load.lua` is the `wow-ui-sim` client-level smoke test. Simulator behavior tests belong under `tests/*.lua` and should cover TOC loading, addon globals, slash commands, frames, events and SavedVariables that the standalone Lua harness cannot cover.
-- `.github/workflows/wow-ui-sim.yml` calls the standard pinned test workflow from `crabbiepants/wow-addons-plugin`. Keep it thin and pass `addon: Canteen`.
+- `.github/workflows/wow-ui-sim.yml` calls the pinned `osso/wow-ui-sim@v0.1.43` action directly (`addon: Canteen`, `image-tag: 0.1.43`), because `Canteen` is a public repo and cannot call the private reusable workflow in `crabbiepants/wow-addons-plugin`. Keep the pinned version aligned with `wow-addons-plugin/rules/AGENTS.md` and `package.json`.
+- Run the pinned simulator image locally with `bun run test:sim` (uses Docker and `--platform linux/amd64` on Apple Silicon). Run both the standalone Lua tests and `bun run test:sim` before syncing or committing when code, `Canteen.toc`, tests, or test workflows change—skip them for docs-only or other non-functional edits. When tests apply and Docker or the simulator isn't available, report it explicitly and never silently count it as passing.
 - The ordinary published `wow-ui-sim` build is Retail unless its profile is explicitly identified as `wowforever`. Do not claim a Retail run proves WoW Forever compatibility. Keep a final live Forever check for client-specific APIs, combat/protection, assets and edge cases.
-- A `bun run test` or `bun run test:lua` run executes both standalone Lua checks. Simulator tests are run by CI; if Docker and the matching pinned image are available locally, `run-tests Canteen` may be used as an additional smoke check.
 - After changing how something looks, and before every release, check the pictures with the `update-pictures` skill.
-- After making addon changes and passing both tests, if the local WoW `_forever_/Interface/AddOns/Canteen` folder isn't already symlinked/junction-linked to this repo, copy `Canteen.lua`, `Canteen.toc`, `LICENSE.txt` and `Logo.tga` into it (including after version bumps in `Canteen.toc`).
 
-To skip copying altogether, link the repo once per computer: run `./tools/link.sh` on macOS or `.\tools\link.ps1` on Windows (and remove/ignore Canteen in the CurseForge app on that machine). Otherwise, `tools\install.ps1` runs both tests and copies the four files on Windows (or skips copying if already linked), and on macOS copy them to `/Applications/World of Warcraft/_forever_/Interface/AddOns/Canteen`. Then type `/reload`. Changes to `Canteen.toc` or `Logo.tga` need a game restart.
+**Standard setup (link once per computer):** run `./tools/link.sh` on macOS or `.\tools\link.ps1` on Windows to link `_forever_/Interface/AddOns/Canteen` to this repo (and remove or ignore Canteen in the CurseForge app on that machine). Then `/reload` picks up Lua changes.
+
+**Fallback (unlinked setup):** after passing the tests, copy `Canteen.lua`, `Canteen.toc`, `LICENSE.txt` and `Logo.tga` into `_forever_/Interface/AddOns/Canteen` (including after version bumps in `Canteen.toc`). On Windows, `tools\install.ps1` runs both Lua tests and copies the four files (or skips copying if already linked); on macOS, copy them to `/Applications/World of Warcraft/_forever_/Interface/AddOns/Canteen`. Then type `/reload`. Changes to `Canteen.toc` or `Logo.tga` need a game restart.
 
 ## On a new computer
 
-You need Git, Lua 5.1 (as `lua`) and the [GitHub CLI](https://cli.github.com), signed in as `crabbiepants` and not a work account. The tests run anywhere. `tools\link.ps1`, `tools\install.ps1` and `tools\see.ps1` need Windows and the game. On macOS, `tools/link.sh` links the addon and `tools/see.sh` captures the game window (needs Screen Recording permission).
+You need Git, Lua 5.1 (as `lua`) and the [GitHub CLI](https://cli.github.com), signed in as `crabbiepants` and not a work account. Bun and Docker are optional (for `bun run test` and local `bun run test:sim` runs). The tests run anywhere. `tools\link.ps1`, `tools\install.ps1` and `tools\see.ps1` need Windows and the game. On macOS, `tools/link.sh` links the addon and `tools/see.sh` captures the game window (needs Screen Recording permission).
 
 After cloning, run these once in the main folder. They set the right name on commits and turn on the checks in `tools/hooks`, which stop work emails, force pushes and merge commits:
 
@@ -118,11 +121,11 @@ Never skip those checks with `--no-verify`.
 
 ## Git and releases
 
-- Run the tests before every commit. Write commit messages as a short sentence about what changed for the player.
-- Keep the history in a straight line, with no merge commits. Squash or rebase pull requests, and rebase a branch onto `main` instead of merging `main` into it.
+- Before committing changes to code, `Canteen.toc`, tests, or test workflows, run the standalone Lua tests and `bun run test:sim` (report explicitly if Docker isn't available). Docs-only and other non-functional edits don't need test runs. Write commit messages as a short sentence about what changed for the player.
+- Keep the history in a straight line, with no merge commits and no stacked PRs (`.github/workflows/require-main-base.yml` requires PRs to target `main`). Squash or rebase pull requests, and rebase a branch onto `main` instead of merging `main` into it.
 - Commit, push, tag or upload to CurseForge only when asked.
-- Everyday changes go straight to `main`. Use a branch for bigger experiments, and a pull request only if the owner wants to look it over.
+- Commit straight to `main` for small, verified changes in single-agent sessions where the owner is watching. Use a pull request for larger or riskier changes, parallel work, multi-repo sweeps, or anything that should pass CI (`.github/workflows/lua-tests.yml`, `wow-ui-sim.yml`, and automated review in `gemini-review.yml`) before landing on a linked `main`.
 - Pushing a `v` tag publishes to players, through `.github/workflows/release.yml`. Only do it when asked to release, and follow [docs/releasing.md](docs/releasing.md).
 - Never put the CurseForge token, or any other key, in a file, a commit or a chat.
-- New files that aren't part of the addon go in the `ignore` list in `.pkgmeta`.
+- New non-dot files or folders that aren't part of the addon go in the `ignore` list in `.pkgmeta` (dot-files and dot-folders are excluded automatically).
 - Don't put real names, email addresses or anything about an employer in the code, commits or public pages. The author is `crabbiepants`.
