@@ -101,10 +101,26 @@ jobs:
             echo "EOF_GEMINI_CTX"
           } >> "$GITHUB_OUTPUT"
 
+      - name: Check Gemini API connectivity
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
+        run: |
+          set -euo pipefail
+          model="${GEMINI_MODEL:-gemini-helium}"
+          echo "Testing generativelanguage.googleapis.com with model=${model}..."
+          curl -sS --max-time 15 -w "\nHTTP %{http_code} in %{time_total}s\n" \
+            -H "Content-Type: application/json" \
+            -H "x-goog-api-key: ${GEMINI_API_KEY}" \
+            -d '{"contents":[{"parts":[{"text":"Reply with OK"}]}]}' \
+            "https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent" | head -c 600
+          echo
+
       - name: Run Gemini pull request review
         uses: google-github-actions/run-gemini-cli@f77273f4c914e4bf38440cf36a0369cb64a37489 # v0.1.22
         env:
           GEMINI_CLI_TRUST_WORKSPACE: "true"
+          NODE_OPTIONS: "--dns-result-order=ipv4first"
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           REPOSITORY: ${{ github.repository }}
