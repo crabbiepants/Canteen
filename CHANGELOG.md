@@ -1,5 +1,11 @@
-## 1.4
+## 2.0
 
-- Rogues and Druids now have an optional checkbox under **Health** (`Eat and Stealth` for Rogues, `Eat and Prowl in Cat Form` for Druids, off by default) to eat and enter Stealth or Prowl on one press. Pressing the button again while already hidden is ignored with a red alert (`Canteen: ignored so Stealth/Prowl won't break.`) so double-tapping won't waste food or break stealth.
-- Removed the inline icon next to Canteen in the Options > AddOns list so it matches other addons cleanly.
-- Under-the-hood cleanup and efficiency improvements (less redundant work during bag updates, fewer events for non-Trolls, cached spell and form lookups, and cleaner internal scoping).
+A big refresh for buffs, stealth, and bag-smart buttons.
+
+- **Buff drinks and stat-buff consumables:** Canteen now recognizes buff drinks and non-Well Fed stat-buff items like Blessed Sunfruit Juice, Bottled Alterac Spring Water, Blessed Sunfruit, Windblossom Berries, Darkclaw Bisque, Smoked Redgill, and WoW Forever teas and smoothies. Buff drinks show up on **Mana**, buff food shows up on **Health**, both follow your **Buff order**, both shine gold on your bars when unfed, and both track active food-slot buffs so neither button overwrites an existing buff.
+- **New "Eating and drinking" section:** Mana-using classes now have one shared section between Mana and Bandage with **Buff items** (`Never`, `When I'm not Well Fed`, or `Any time`), the **Buff order** button right beside it, and one **Stealth** dropdown.
+- **Night Elf Shadowmeld and unified Stealth:** Night Elves can now cast Shadowmeld on the same press when eating or drinking (off by default). Night Elf Druids and Rogues can pick **Shadowmeld, then Prowl/Stealth** or **Prowl/Stealth, then Shadowmeld**, with automatic fallback when the first ability is on cooldown and automatic switch-back when it finishes.
+  - *Note for Druids upgrading from 1.4:* Eating and drinking now share one **Stealth** setting. If you had `Eat and Prowl` turned on in 1.4, your setting keeps class-first (`Prowl, then Shadowmeld` for Night Elves) and will now also stealth when pressing **Mana** to drink.
+- **Streamlined window for Rogues and Warriors:** Classes without mana now hide the Mana section, the Restocking Mana column, and `MP (Canteen)` macro updates, keeping the window compact while leaving any shared `MP (Canteen)` macro from mana alts untouched.
+- **Upgraded Don't Use tab:** Buffs now line up in their own column with the matching stat icon from **Buff order**. Clicking an item skipped by **Don't Eat** opens **Buff order** and pulses the disabled buff so it is easy to find, and items you turned off stay remembered without cluttering the list while they are not in your bags.
+- **Fixes and performance:** Cozy Sleeping Bag's `Resting` aura out in the world no longer triggers the town Low on supplies banner, changing settings in the window no longer falsely pops restocking progress in town, action-bar glows stay hidden when another addon fades the UI, and bag updates, aura checks, and bar tooltips do less work with lower memory usage.

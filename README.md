@@ -36,9 +36,10 @@ To install it by hand, put `Canteen.lua`, `Canteen.toc` and `Logo.tga` in `World
 | **Mana** | Your best water | Mana potion. Mages use their mana gem first |
 | **Bandage** | Your best bandage | The same |
 
+- Rogues and Warriors (classes without mana) get a compact two-button layout (**Health** and **Bandage**) and leave any shared `MP (Canteen)` macro from mana alts untouched.
 - Rather save your potions? Under **Use in combat**, pick **Healthstone only** for Health, or **Nothing** for either one.
 - Bandages go on you, or on the friend under your mouse if you prefer. Trolls use **Rapid Regeneration** first when it's ready (with a checkbox to turn it off if you'd rather save it). Pressing again while channeling doesn't cancel or restart it.
-- Rogues, Druids and Night Elves get a **Hide** dropdown under **Health** — and a separate one under **Mana** for mana-using classes — both starting at **Off**. Turning one on does not change the other. Night Elf Rogues and Druids can pick **Shadowmeld, then Prowl/Stealth** (to keep Stealth or Prowl ready for moving or combat) or **Prowl/Stealth, then Shadowmeld**, with the other as a fallback on cooldown. Pressing again while hidden is ignored so double-tapping won't break it.
+- Rogues, Druids and Night Elves get a **Stealth** dropdown under **Eating and drinking** (**Eat and stealth** under **Health** for Rogues and Warriors), starting at **Off**. Night Elf Rogues and Druids can pick **Shadowmeld, then Prowl/Stealth** (to keep Stealth or Prowl ready for moving or combat) or **Prowl/Stealth, then Shadowmeld**, with the other as a fallback on cooldown. Pressing again while stealthed is ignored so double-tapping won't break it.
 
 Here they are in the middle of a fight. Mana and Health have switched to potions on their own:
 
@@ -70,9 +71,9 @@ That's all you need to know. The rest is here if you're curious, or picky about 
 
 To free up bag space, a small stack of food or water (5 or fewer) within 15% of the best in the same tier goes first. Potions that restore more than your full health or mana go last, so they aren't wasted. If your healthstone is on cooldown when a fight starts, your potion goes first. Anything you can't use yet is skipped.
 
-### Buff food
+### Buff food and drinks
 
-Canteen leaves buff food alone until you say otherwise. Set **Eat buff food** to **When I'm not Well Fed**, and it eats that first, then goes back to plain food once you have the buff. The button shines when buff food is next, including the buff's last 30 seconds so you can refresh it before it drops.
+Canteen leaves buff food and drinks alone until you say otherwise. Under **Eating and drinking** (**Eat buff food** under Health for Rogues and Warriors), set **Buff items** to **When I'm not Well Fed**, and it uses buff food on **Health** and buff drinks on **Mana** first (including non-Well Fed stat-buff consumables like Blessed Sunfruit Juice and Root Tea), then goes back to plain food and water once you have an active food-slot buff. Pick **Any time** to mix them in like plain food and water. Your bar buttons shine gold when a buff item is next, including the buff's last 30 seconds so you can refresh it before it drops.
 
 <table align="center">
   <tr>
@@ -93,7 +94,7 @@ The buff order starts with what suits your class and talents. Pick another role,
 
 ### Don't Use
 
-Saving something? Click it on the **Don't Use** tab, and your buttons leave it alone (even if you run out and pick up more later) until you click it again.
+Saving something? Click it on the **Don't Use** tab, and your buttons leave it alone (even if you run out and pick up more later) until you click it again. Buffs line up in their own column with the matching icon from **Buff order**, and clicking an item skipped by **Don't Eat** opens **Buff order** and highlights the disabled buff. Items you aren't currently carrying stay remembered without cluttering the list.
 
 <p align="center">
   <img src="images/dont-use.png" alt="The Don't Use tab, listing everything your buttons can use, with some items crossed out" width="600">
@@ -118,7 +119,7 @@ I like simple addons that do one thing and do it well. A lot of the ones I tried
 - Use your healthstone or mana gem from the Canteen button. Using it from a separate button won't move Canteen on to your potion during that fight. If you'd rather keep a separate button, turn it off on the **Don't Use** tab.
 - Needs three free spots in your General macros (two for Rogues and Warriors; doesn't touch character-specific macros).
 - No extra libraries or dependencies to install.
-- I play a druid, so if you play a mage (mana gems), a rogue (Eat and hide), a Night Elf (Shadowmeld), or a troll (Rapid Regeneration), let me know how they feel.
+- I play a druid, so if you play a mage (mana gems), a rogue (Eat and stealth), a Night Elf (Shadowmeld), or a troll (Rapid Regeneration), let me know how they feel.
 
 ## Something's off?
 

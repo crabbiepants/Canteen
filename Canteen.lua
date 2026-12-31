@@ -9,7 +9,6 @@ local IS_TROLL = RACE == "Troll" -- trolls have Rapid Regeneration
 local IS_NIGHT_ELF = RACE == "NightElf"
 local HAS_CLASS_HIDE, HAS_SHADOWMELD = IS_ROGUE or IS_DRUID, IS_NIGHT_ELF
 local HAS_HIDE, HAS_OVERLAP_HIDE = HAS_CLASS_HIDE or HAS_SHADOWMELD, HAS_CLASS_HIDE and HAS_SHADOWMELD
-local HAS_MANA_HIDE = HAS_HIDE and USES_MANA
 local RAPID_REGEN = "Rapid Regeneration"
 local CLASS_HIDE = IS_ROGUE and "Stealth" or IS_DRUID and "Prowl" or nil
 
@@ -24,7 +23,7 @@ local ICON = "INV_Misc_QuestionMark"
 local MAX_GENERAL_MACROS = 120
 
 local DEFAULTS = {
-    buffFood = "never",        -- or "always": like any other food, or "unfed": only while you aren't Well Fed
+    buffFood = "never",        -- or "always": like any other food/water, or "unfed": only while you aren't Well Fed
     eatFight = "healing",      -- the health button in combat: "none" or "healing"
     drinkFight = "mana",       -- the mana button in combat: "none" or "mana"
     healWith = "stone-potion", -- or "stone": healthstones only
@@ -43,8 +42,7 @@ local DEFAULTS = {
     fewerTips = false,         -- hides the tooltips that explain things
     bandageOn = "me",          -- or "friend": the one under the mouse, then me
     rapidRegen = true,         -- trolls: use Rapid Regeneration before a bandage when it's ready
-    stealthEat = false,        -- eligible races/classes: eat and hide on one press, ignoring presses while hidden
-    stealthDrink = false,      -- drink and hide is opt-in separately, so old users do not start hiding on Mana after an update
+    stealthEat = false,        -- eligible races/classes: eat (and drink) and stealth on one press, ignoring presses while stealthed
 }
 
 local db
@@ -53,6 +51,7 @@ local window, shine, refreshWindow, remindIfNew, showUpdated, toggleWindow, open
 local LOGO = "Interface\\AddOns\\Canteen\\Logo.tga"
 local clicked -- the macro whose setting you just changed, until it's written
 local byYou = false -- you just changed something, so there's a sound if it changes a macro
+local bagDirty = false -- a real BAG_UPDATE_DELAYED happened since the last low-supplies check
 
 local function say(text) print("|cffff7d0aCanteen:|r " .. text) end
 
@@ -108,6 +107,11 @@ local BONUS = {} -- the same, by key
 for _, bonus in ipairs(BONUSES) do
     bonus.key = bonus.name:lower()
     BONUS[bonus.key] = bonus
+end
+
+local function bonusIcon(bonus)
+    bonus.icon = bonus.icon or C_Spell.GetSpellTexture(bonus.spell)
+    return bonus.icon
 end
 
 local NEVER = "never" -- its spot in the buff order: the buffs after it are ones you don't want
@@ -316,18 +320,32 @@ do
     end
 end
 
--- Reads "become well fed and gain 25 strength and 10 stamina for 15 min". Second result: the same, to show.
-local function readBonus(text)
-    local gives, shown = {}, {}
-    for number, words in (text:match("well fed and gain (.-) for %d+ min") or ""):gmatch("(%d+%%?)([^%d]+)") do
+-- Reads "become well fed and gain 25 strength and 10 stamina for 15 min" or
+-- "also increases your spirit by 10 for 10 min". Second result: the same, to show.
+local readBonus
+do
+    local function addBonus(gives, shown, number, words)
+        words = words:gsub("healing done", "healing power")
         for _, bonus in ipairs(BONUSES) do
-            if words:find(bonus.key, 1, true) then
+            if words:find(bonus.key, 1, true) and not gives[bonus.key] then
                 gives[bonus.key] = tonumber((number:gsub("%%", "")))
                 shown[#shown + 1] = ("+%s %s"):format(number, bonus.name)
             end
         end
     end
-    return gives, table.concat(shown, ", ")
+
+    function readBonus(text, also)
+        local gives, shown = {}, {}
+        if also then
+            for words, number in also:gmatch("([^%d]-)%s+by%s+(%d+%%?)") do addBonus(gives, shown, number, words) end
+        else
+            local gain = text:match("well fed and gain (.-) for %d+ min")
+            if gain then
+                for number, words in gain:gmatch("(%d+%%?)([^%d]+)") do addBonus(gives, shown, number, words) end
+            end
+        end
+        return gives, table.concat(shown, ", ")
+    end
 end
 
 -- What an item does, from its tooltip lines. nil when it isn't something these buttons use.
@@ -347,8 +365,17 @@ local function readItem(lines, classID, subclassID, maxHealth, maxMana)
         if text:find("well fed", 1, true) then
             fed = true
             bonus, bonusText = readBonus(text)
+        elseif not fed then
+            local also = text:match("also increases? (.-) for %d+ min")
+            if also then
+                local b, bt = readBonus(text, also)
+                if next(b) then
+                    fed = true
+                    bonus, bonusText = b, bt
+                end
+            end
         end
-        if fed or text:find("also increase", 1, true) or text:find("also restore", 1, true) then buff = true end
+        if fed or text:find("also increase", 1, true) or text:find("also restore", 1, true) and text:find("for %d+ min") then buff = true end
         if not use then use = text:match("^%s*use: (.+)") end
     end
     if not use then return nil, true end
@@ -361,8 +388,10 @@ local function readItem(lines, classID, subclassID, maxHealth, maxMana)
         return item.health > 0 and item or nil
     end
     if use:find("sleep", 1, true) or not use:find("restores", 1, true) then return nil end
-    item.health = math.max(amount(use, "health", maxHealth), amount(use, "life", maxHealth))
-    item.mana = amount(use, "mana", maxMana)
+    -- Ignore timed regen buff tails ("also restores 8 mana every 5 seconds for 10 min") so food buffs don't parse as water.
+    local restore = use:match("^(.-)%s*also%s+restores?%s+%d.-for%s+%d+%s+min") or use
+    item.health = math.max(amount(restore, "health", maxHealth), amount(restore, "life", maxHealth))
+    item.mana = amount(restore, "mana", maxMana)
     if item.health <= 0 and item.mana <= 0 then return nil end
 
     if use:find("remain seated", 1, true) then
@@ -478,24 +507,63 @@ end
 
 -- Choosing -------------------------------------------------------------------------------------
 
-local fed = true -- whether you're Well Fed, for the setting that needs to know
+local fed = true -- whether you're Well Fed (or have a food-slot buff that replaces it), for the setting that needs to know
 
--- In its last 30 seconds the buff counts as gone, so there's time to eat again.
+-- In its last 30 seconds the buff counts as gone, so there's time to eat or drink again.
 local isWellFed
 do
-    local waitingFor -- when the buff you have runs out
-    function isWellFed()
-        if C_Secrets and C_Secrets.ShouldAurasBeSecret() then return true end -- can't tell, so buff food is saved
+    -- Food-slot buffs that replace Well Fed without using the name "Well Fed".
+    local FED_BUFFS = {
+        18125,  -- Blessed Sunfruit (+10 Strength)
+        18141,  -- Blessed Sunfruit Juice (+10 Spirit)
+        23697,  -- Alterac Spring Water (+10 Spirit)
+        18191,  -- Windblossom Berries (Increased Stamina)
+        25661,  -- Dirge's Kickin' Chimaerok Chops (Increased Stamina)
+        470361, -- Darkclaw Bisque (Increased Spell Damage)
+        470367, -- Smoked Redgill (Increased Healing Power)
+    }
+    local waitingFor, lastFedSpell -- expiration timer target, and last matched non-Well-Fed aura ID for 1-call steady checks
+
+    local function findFedBuff()
+        local byID = C_UnitAuras.GetPlayerAuraBySpellID
+        if lastFedSpell and byID then
+            local buff = byID(lastFedSpell)
+            if buff then return buff end
+            lastFedSpell = nil
+        end
         local buff = C_UnitAuras.GetAuraDataBySpellName("player", "Well Fed", "HELPFUL")
-        if not buff then return false end
+        if buff then return buff end
+        if byID then
+            for i = 1, #FED_BUFFS do
+                local id = FED_BUFFS[i]
+                buff = byID(id)
+                if buff then
+                    lastFedSpell = id
+                    return buff
+                end
+            end
+        end
+        return nil
+    end
+
+    function isWellFed()
+        if C_Secrets and C_Secrets.ShouldAurasBeSecret() then return true end -- can't tell, so buff food and drinks are saved
+        local buff = findFedBuff()
+        if not buff then
+            waitingFor = nil
+            return false
+        end
         local ends = plainNumber(buff.expirationTime) or 0
         if ends == 0 then return true end -- no time limit
         local left = ends - GetTime() - 30
-        if left <= 0 then return false end
+        if left <= 0 then
+            waitingFor = nil
+            return false
+        end
         if ends ~= waitingFor then
             waitingFor = ends
             C_Timer.After(left + 0.1, function()
-                if waitingFor ~= ends then return end -- you ate again since
+                if waitingFor ~= ends then return end -- you ate or drank again since
                 waitingFor = nil
                 if db.buffFood == "unfed" and not InCombatLockdown() and isWellFed() ~= fed then queue() end
             end)
@@ -504,7 +572,7 @@ do
     end
 end
 
--- Buff food the buttons leave alone for now.
+-- Buff food or drink the buttons leave alone for now.
 local function saved(item)
     if not (item.meal and item.buff) or db.buffFood == "always" then return false end
     if db.buffFood ~= "unfed" or not item.fed or fed then return true end
@@ -515,7 +583,7 @@ local function saved(item)
     end
 end
 
--- Whether this meal goes before that one because of its buff: Well Fed food first, then by your buff order,
+-- Whether this meal goes before that one because of its buff: buff items first, then by your buff order,
 -- with more of the same bonus first. nil when they're even, so what they restore decides it.
 local function buffWins(item, pick)
     if not item.meal or db.buffFood ~= "unfed" then return nil end
@@ -642,31 +710,35 @@ local function inOrder(first, second)
                 queue()
             end)
         end
-        if wait > 0 and cooldownLeft(second) == 0 then first, second = second, first end
+        if wait > 0 and cooldownLeft(second) == 0 then return second, first end
     end
-    local list = {}
-    if first then list[#list + 1] = first end
-    if second then list[#list + 1] = second end
-    return list
+    return first or second, first and second or nil
 end
 
-local function fightLine(list)
-    if #list == 0 then return nil end
-    if #list == 1 then return "/use [combat] item:" .. list[1].id end
-    return ("/castsequence [combat] reset=combat item:%d, item:%d"):format(list[1].id, list[2].id)
+local function fightLine(first, second)
+    if not first then return nil end
+    if not second then return "/use [combat] item:" .. first.id end
+    return ("/castsequence [combat] reset=combat item:%d, item:%d"):format(first.id, second.id)
 end
 
 local function restLine(item)
     return item and "/use [nocombat] item:" .. item.id or nil
 end
 
-local function body(...)
-    local lines = { "#showtooltip" }
-    for i = 1, select("#", ...) do
-        local line = select(i, ...)
-        if line then lines[#lines + 1] = line end
+local body
+do
+    local bodyLines = { "#showtooltip" }
+    function body(...)
+        local n = 1
+        for i = 1, select("#", ...) do
+            local line = select(i, ...)
+            if line then
+                n = n + 1
+                bodyLines[n] = line
+            end
+        end
+        return table.concat(bodyLines, "\n", 1, n)
     end
-    return table.concat(lines, "\n")
 end
 
 local stealthEatLines, warnStealth, clearStealth, onStealthCooldown
@@ -759,7 +831,7 @@ if HAS_HIDE then
         C_Timer.After(soonest + 0.5, function()
             if hideWaitId ~= id then return end
             hideWaitAt = nil
-            if db and (db.stealthEat or HAS_MANA_HIDE and db.stealthDrink) then queue() end
+            if db and db.stealthEat then queue() end
         end)
     end
 
@@ -767,16 +839,14 @@ if HAS_HIDE then
         hideInfo, catSlot, lastCast = {}, nil, {}
     end
 
-    -- Out-of-combat hide lines for HP and MP (Canteen). Always ignore presses while hidden so double-tapping won't break it.
+    -- Out-of-combat stealth lines for HP and MP (Canteen). Always ignore presses while stealthed so double-tapping won't break it.
     function stealthEatLines(hasFood, drink)
         local slot = drink and "drink" or "eat"
-        local enabled = drink and (HAS_MANA_HIDE and db.stealthDrink) or not drink and db.stealthEat
-        local priority = drink and db.stealthDrinkPriority or not drink and db.stealthPriority
-        if not hasFood or not enabled or not C_Spell.GetSpellInfo or not C_SpellBook then
+        if not hasFood or not db.stealthEat or not C_Spell.GetSpellInfo or not C_SpellBook then
             lastCast[slot] = false
             return nil, nil
         end
-        local cast = hideCastLines(priority)
+        local cast = hideCastLines(db.stealthPriority)
         lastCast[slot] = cast or false
         if not cast then return nil, nil end
         scheduleHideCooldown()
@@ -814,12 +884,10 @@ if HAS_HIDE then
     end
 
     function onStealthCooldown()
-        if not HAS_OVERLAP_HIDE or not db or not (db.stealthEat or HAS_MANA_HIDE and db.stealthDrink) or InCombatLockdown() then return end
-        local eatActive = db.stealthEat and lastCast.eat
-        local drinkActive = HAS_MANA_HIDE and db.stealthDrink and lastCast.drink
-        if not eatActive and not drinkActive then return end
-        if eatActive and hideCastLines(db.stealthPriority) ~= lastCast.eat
-            or drinkActive and hideCastLines(db.stealthDrinkPriority) ~= lastCast.drink then
+        if not HAS_OVERLAP_HIDE or not db or not db.stealthEat or InCombatLockdown() then return end
+        if not lastCast.eat and not lastCast.drink then return end
+        local nowCast = hideCastLines(db.stealthPriority)
+        if lastCast.eat and nowCast ~= lastCast.eat or lastCast.drink and nowCast ~= lastCast.drink then
             queue()
         else
             scheduleHideCooldown()
@@ -828,46 +896,63 @@ if HAS_HIDE then
 end
 
 -- What one button does. lines is what the window says about it: when, what kind of item, and the item or why not.
-local function makePart(fight, meal, have, allowStealth, drink)
-    local part = { lines = {} }
-    local function add(when, kind, item, none)
-        part.lines[#part.lines + 1] = { when = when, kind = kind, item = item, none = none }
+local makePart
+do
+    local function addPartLine(lines, when, kind, item, none, order)
+        lines[#lines + 1] = { when = when, kind = kind, item = item, none = none, order = order }
     end
-    add("Out of combat:", meal.kind, meal.item, meal.none)
-    part.lines[1].order = meal.order
 
-    -- Healing and mana work the same way: something conjured, a potion, or one after the other.
-    local list, missing = {}, {}
-    if fight ~= "none" then
-        local healing = fight == "healing"
-        local with = healing and db.healWith or IS_MAGE and db.manaWith or "potion"
-        local conjured = { kind = healing and "Healthstone" or "Mana gem", item = healing and have.stone or not healing and have.gem or nil,
-            order = healing and have.stones or have.gems, none = healing and have.noneStone or have.noneGem }
-        local potion = { kind = healing and "Healing potion" or "Mana potion", item = healing and have.potion or not healing and have.manaPotion or nil,
-            order = healing and have.potions or have.manaPotions, none = healing and have.nonePotion or have.noneManaPotion }
-        local wanted = {}
-        if with ~= "potion" then wanted[1] = conjured end
-        if with ~= "stone" and with ~= "gem" then wanted[#wanted + 1] = potion end
-        local found = {}
-        for _, want in ipairs(wanted) do
-            local into = want.item and found or missing
-            into[#into + 1] = want
+    function makePart(fight, meal, have, allowStealth, drink)
+        local lines = { { when = "Out of combat:", kind = meal.kind, item = meal.item, none = meal.none, order = meal.order } }
+        local first, second
+
+        -- Healing and mana work the same way: something conjured, a potion, or one after the other.
+        if fight ~= "none" then
+            local healing = fight == "healing"
+            local with = healing and db.healWith or IS_MAGE and db.manaWith or "potion"
+            local wantConjured = with ~= "potion"
+            local wantPotion = with ~= "stone" and with ~= "gem"
+
+            local cKind = healing and "Healthstone" or "Mana gem"
+            local cItem = wantConjured and (healing and have.stone or not healing and have.gem) or nil
+            local cOrder = healing and have.stones or have.gems
+            local cNone = healing and have.noneStone or have.noneGem
+
+            local pKind = healing and "Healing potion" or "Mana potion"
+            local pItem = wantPotion and (healing and have.potion or not healing and have.manaPotion) or nil
+            local pOrder = healing and have.potions or have.manaPotions
+            local pNone = healing and have.nonePotion or have.noneManaPotion
+
+            first, second = inOrder(cItem, pItem)
+            if first then
+                local fromConj = first == cItem
+                addPartLine(lines, "In combat:", fromConj and cKind or pKind, first, nil, fromConj and cOrder or pOrder)
+            end
+            if second then
+                local fromConj = second == cItem
+                addPartLine(lines, "Next press:", fromConj and cKind or pKind, second, nil, fromConj and cOrder or pOrder)
+            end
+            local missCount = 0
+            if wantConjured and not cItem then
+                missCount = missCount + 1
+                addPartLine(lines, not first and "In combat:" or "", cKind, nil, cNone)
+            end
+            if wantPotion and not pItem then
+                missCount = missCount + 1
+                addPartLine(lines, not first and missCount == 1 and "In combat:" or "", pKind, nil, pNone)
+            end
+        else
+            addPartLine(lines, "In combat:", nil, nil, "nothing")
         end
-        list = inOrder(found[1] and found[1].item, found[2] and found[2].item)
-        for i, item in ipairs(list) do
-            local from = item == conjured.item and conjured or potion
-            add(i == 1 and "In combat:" or "Next press:", from.kind, item)
-            part.lines[#part.lines].order = from.order
-        end
+
+        local stop, hide
+        if allowStealth and stealthEatLines then stop, hide = stealthEatLines(meal.item, drink) end
+        return {
+            lines = lines,
+            icon = meal.item or first,
+            body = body(stop, fightLine(first, second), restLine(meal.item), hide),
+        }
     end
-    for i, want in ipairs(missing) do add(#list == 0 and i == 1 and "In combat:" or "", want.kind, nil, want.none) end
-    if #list + #missing == 0 then add("In combat:", nil, nil, "nothing") end
-
-    local stop, hide
-    if allowStealth and stealthEatLines then stop, hide = stealthEatLines(meal.item, drink) end
-    part.icon = meal.item or list[1]
-    part.body = body(stop, fightLine(list), restLine(meal.item), hide)
-    return part
 end
 
 local LOW = { Food = "lowFood", Water = "lowWater", Bandages = "lowBandage", ["Healing potions"] = "lowHealing", ["Mana potions"] = "lowMana" }
@@ -981,7 +1066,7 @@ do
         local items = {} -- without the ones you've turned off
         local stones, potions, gems, manaPotions, waters, foods, bandages = {}, {}, {}, {}, {}, {}, {}
         local skipMealH, skipMealM, skipPotH, skipPotM, skipStone, skipGem = false, false, false, false, false, false
-        local hasSaved = false
+        local hasSavedFood, hasSavedDrink = false, false
         for i = 1, #bag do
             local item = bag[i]
             if db.skipped[item.id] then
@@ -1000,7 +1085,8 @@ do
                 items[#items + 1] = item
                 if item.meal then
                     if saved(item) then
-                        hasSaved = true
+                        if item.health > 0 then hasSavedFood = true end
+                        if usesMana and item.mana > 0 then hasSavedDrink = true end
                     else
                         if item.health > 0 then foods[#foods + 1] = item end
                         if usesMana and item.mana > 0 then waters[#waters + 1] = item end
@@ -1034,9 +1120,10 @@ do
             noneGem = skipGem and TURNED_OFF or NONE_IN_BAGS,
             noneManaPotion = skipPotM and TURNED_OFF or NONE_IN_BAGS,
         }
-        local water = { kind = "Water", order = waters, item = waters[1], none = skipMealM and TURNED_OFF or NONE_IN_BAGS }
+        local water = { kind = "Water", order = waters, item = waters[1],
+            none = hasSavedDrink and "only buff drinks, so they're skipped" or (skipMealM and TURNED_OFF or NONE_IN_BAGS) }
         local food = { kind = "Food", order = foods, item = foods[1],
-            none = hasSaved and "only buff food, so it's skipped" or (skipMealH and TURNED_OFF or NONE_IN_BAGS) }
+            none = hasSavedFood and "only buff food, so it's skipped" or (skipMealH and TURNED_OFF or NONE_IN_BAGS) }
 
         local regen, regenCD = rapidRegen()
         local low, counts = findLow(items, usesMana)
@@ -1105,8 +1192,18 @@ do
         shine()
         refreshWindow()
         if clicked then
+            local anyChanged = false
             for key in pairs(MACROS) do
-                if macroChanged[key] or key == clicked then showUpdated(key, macroChanged[key]) end
+                if macroChanged[key] then
+                    anyChanged = true
+                    showUpdated(key, true)
+                elseif key == clicked then
+                    showUpdated(key, false)
+                end
+            end
+            if clicked == "both" and not anyChanged then
+                showUpdated("health", false)
+                if USES_MANA then showUpdated("mana", false) end
             end
             clicked = nil
         end
@@ -1337,6 +1434,8 @@ do
     local before = {} -- how many you had last time
     function remindIfNew()
         if plan.bag.loading then return end -- not everything is counted yet
+        local fromBags = bagDirty
+        bagDirty = false
         if type(db.told) ~= "table" or not db.lowBanner then db.told = {} end
         local told, short, new, restocking = db.told, {}, false, false
         for _, low in ipairs(plan.low) do
@@ -1345,7 +1444,7 @@ do
             restocking = restocking or more
             if db.lowBanner and not told[low.kind] and low.count < db[LOW[low.kind] ] / 2 then
                 told[low.kind] = true
-                new = new or not more
+                new = new or fromBags and not more
             end
         end
         for kind in pairs(told) do
@@ -1355,7 +1454,7 @@ do
         if #plan.low == 0 then dismissed = false end
         local up = banner and banner:IsShown()
         local testing = up and banner.test
-        restocking = restocking and (inTown() or up) and db.lowBanner and not dismissed and not testing
+        restocking = restocking and fromBags and (inTown() or up) and db.lowBanner and not dismissed and not testing
         local list = testing and plan.low or toShow()
         if #list > 0 and (new or restocking) then
             showBanner(list)
@@ -1385,13 +1484,21 @@ end
 
 local GOLD, DIM_GOLD = "|cffffd100", "|cffb39200" -- for buffs, like the glow on your bar
 
--- What you get from an item: how much it restores, then its buff. Some food gives both health and mana.
-local function reasonFor(item, field, buffColor)
-    local function restores(what) return ("%s %s"):format(BreakUpLargeNumbers(math.floor(item[what])), what) end
+-- What you get from an item: how much it restores, and its buff (if any). Some food gives both health and mana.
+local function formatRestore(amount, kind)
+    return ("%s %s"):format(BreakUpLargeNumbers(math.floor(amount)), kind)
+end
+
+local function reasonParts(item, field)
     local other = field == "health" and "mana" or "health"
-    local text = restores(field) .. (item[other] > 0 and ", " .. restores(other) or "")
-    if not item.buff then return text end
-    local buff = item.bonusText ~= "" and item.bonusText or item.fed and "Well Fed" or "plus a buff"
+    local text = formatRestore(item[field], field) .. (item[other] > 0 and ", " .. formatRestore(item[other], other) or "")
+    if not item.buff then return text, nil end
+    return text, item.bonusText ~= "" and item.bonusText or item.fed and "Well Fed" or "plus a buff"
+end
+
+local function reasonFor(item, field, buffColor)
+    local text, buff = reasonParts(item, field)
+    if not buff then return text end
     return text .. "  " .. (buffColor and buffColor .. buff .. "|r" or buff)
 end
 
@@ -1485,22 +1592,20 @@ do
     local SMALL_NOTE = " A small stack (5 or fewer) within 15% of the best goes first, to free a bag slot."
 
     local function stealthOrder(drink)
-        local enabled = drink and (HAS_MANA_HIDE and db.stealthDrink) or not drink and db.stealthEat
-        local priority = drink and db.stealthDrinkPriority or not drink and db.stealthPriority
+        if not HAS_HIDE or not db.stealthEat then return "" end
         local resting = drink and "Drinking" or "Eating"
-        if not HAS_HIDE or not enabled then return "" end
         if not HAS_SHADOWMELD then
             return IS_DRUID
                 and ("\n\nIn Cat Form, %s also casts Prowl, and presses while prowling do nothing."):format(resting:lower())
                 or ("\n\n%s also casts Stealth, and presses while stealthed do nothing."):format(resting)
         end
         if not HAS_CLASS_HIDE then
-            return ("\n\n%s also casts Shadowmeld, and presses while hidden do nothing."):format(resting)
+            return ("\n\n%s also casts Shadowmeld, and presses while stealthed do nothing."):format(resting)
         end
-        local first = priority == "class" and CLASS_HIDE or "Shadowmeld"
+        local first = db.stealthPriority == "class" and CLASS_HIDE or "Shadowmeld"
         return IS_DRUID
-            and ("\n\nIn Cat Form, %s tries %s first. Outside Cat Form it uses Shadowmeld. Presses while hidden do nothing."):format(resting:lower(), first)
-            or ("\n\n%s tries %s first, then the other hiding ability if it is on cooldown. Presses while hidden do nothing."):format(resting, first)
+            and ("\n\nIn Cat Form, %s tries %s first. Outside Cat Form it uses Shadowmeld. Presses while stealthed do nothing."):format(resting:lower(), first)
+            or ("\n\n%s tries %s first, then the other stealth ability if it is on cooldown. Presses while stealthed do nothing."):format(resting, first)
     end
 
     local function healthOrder()
@@ -1509,7 +1614,7 @@ do
     end
 
     local function manaOrder()
-        return "Water: " .. mealOrder("water") .. ", then whatever restores the most mana." .. SMALL_NOTE
+        return "Water: " .. (db.buffFood == "unfed" and "until you're Well Fed, drinks that give you a buff go first, by your buff order. After that, " or "") .. mealOrder("water") .. ", then whatever restores the most mana." .. SMALL_NOTE
             .. (db.drinkFight == "mana" and not (IS_MAGE and db.manaWith == "gem") and potionOrder("Mana potions", "mana") or "") .. stealthOrder(true) .. MOVES_ON
     end
 
@@ -1518,12 +1623,13 @@ do
             or "Bandages: the strongest goes first.") .. " Pressing again while it's healing doesn't restart it." .. MOVES_ON
     end
 
-    local function hideChoices(enabled, priority, meal)
-        local choices = { { "Off", { [enabled] = false }, ("Uses %s normally. Your hiding %s ready for something else."):format(meal, HAS_OVERLAP_HIDE and "abilities stay" or "ability stays") } }
+    local function hideChoices()
+        local meal = USES_MANA and "food or water" or "food"
+        local choices = { { "Off", { stealthEat = false }, ("Uses %s normally. Your stealth %s ready for something else."):format(meal, HAS_OVERLAP_HIDE and "abilities stay" or "ability stays") } }
         if HAS_SHADOWMELD then
             choices[#choices + 1] = {
                 HAS_OVERLAP_HIDE and ("Shadowmeld, then " .. CLASS_HIDE) or "Shadowmeld",
-                HAS_OVERLAP_HIDE and { [enabled] = true, [priority] = "shadowmeld" } or { [enabled] = true },
+                HAS_OVERLAP_HIDE and { stealthEat = true, stealthPriority = "shadowmeld" } or { stealthEat = true },
                 ("Uses %s, then casts Shadowmeld on the same press."):format(meal)
                     .. (HAS_OVERLAP_HIDE and (" Keeps %s ready for moving or combat, and uses it as a fallback when Shadowmeld is on cooldown."):format(CLASS_HIDE) or ""),
             }
@@ -1531,7 +1637,7 @@ do
         if HAS_CLASS_HIDE then
             choices[#choices + 1] = {
                 HAS_OVERLAP_HIDE and (CLASS_HIDE .. ", then Shadowmeld") or CLASS_HIDE,
-                HAS_OVERLAP_HIDE and { [enabled] = true, [priority] = "class" } or { [enabled] = true },
+                HAS_OVERLAP_HIDE and { stealthEat = true, stealthPriority = "class" } or { stealthEat = true },
                 IS_DRUID and ("In Cat Form, uses %s, then casts Prowl on the same press. "):format(meal)
                         .. (HAS_SHADOWMELD and "Other forms use Shadowmeld." or "Other forms eat or drink normally.")
                     or ("Uses %s, then casts Stealth on the same press."):format(meal),
@@ -1546,41 +1652,61 @@ do
 
     local HIDE_TIP
     if HAS_HIDE then
-        local action = HAS_MANA_HIDE and "eat or drink" or "eat"
-        local after = HAS_MANA_HIDE and "eating or drinking" or "eating"
+        local action = USES_MANA and "eat or drink" or "eat"
+        local after = USES_MANA and "eating or drinking" or "eating"
+        local spell = HAS_SHADOWMELD and "Shadowmeld" or CLASS_HIDE
         HIDE_TIP = HAS_OVERLAP_HIDE
-            and ("Off: " .. action .. " without hiding.\n\nShadowmeld or " .. CLASS_HIDE
+            and ("Off: " .. action .. " normally.\n\nShadowmeld or " .. CLASS_HIDE
                 .. ": choose which Canteen tries after " .. after .. ". The other is the fallback when available."
-                .. "\n\nPressing again while hidden does nothing.")
-            or ("Off: " .. action .. " without hiding.\n\n" .. (HAS_SHADOWMELD and "Shadowmeld" or CLASS_HIDE)
-                .. ": " .. action .. ", then hide.\n\nPressing again while hidden does nothing.")
+                .. "\n\nPressing again while stealthed does nothing.")
+            or ("Off: " .. action .. " normally.\n\n" .. spell
+                .. ": " .. action .. ", then cast " .. spell .. ".\n\nPressing again while stealthed does nothing.")
     end
+
+    local BUFF_SETTING = {
+        text = USES_MANA and "Buff items:" or "Eat buff food:",
+        tip = USES_MANA
+            and "Food and drinks that also make you Well Fed or give you a stat buff, such as Blessed Sunfruit Juice or Root Tea."
+            or "Buff food is food that also makes you Well Fed or gives you another bonus.",
+        choices = USES_MANA and {
+            { "Never", { buffFood = "never" }, "Only uses plain food and water and leaves your buff food and drinks alone." },
+            { "When I'm not Well Fed", { buffFood = "unfed" }, "Uses buff food and drinks first until you have a Well Fed or stat buff, then goes back to plain food and water.\n\n"
+                .. "In the buff's last 30 seconds, buff items are next again, and your bar buttons shine when they are.\n\n"
+                .. "Items with other bonuses are still left alone." },
+            { "Any time", { buffFood = "always" }, "Treats buff food and drinks like plain food and water. Conjured items still go first, then whatever restores the most." },
+        } or {
+            { "Never", { buffFood = "never" }, "Only eats plain food and leaves your buff food alone." },
+            { "When I'm not Well Fed", { buffFood = "unfed" }, "Eats food that gives you a Well Fed or stat buff first, then goes back to plain food once you have one.\n\n"
+                .. "In the buff's last 30 seconds, buff food is next again, and the button on your bar shines when it is.\n\n"
+                .. "Food with other bonuses is still left alone." },
+            { "Any time", { buffFood = "always" }, "Treats buff food like plain food. Conjured food still goes first, then whatever restores the most health." },
+        },
+        button = {
+            "Buff order",
+            function() toggleOrder() end,
+            "Opens the list of buffs so you can pick a role or drag them into the order you want.\n\n"
+                .. "Canteen goes down the list until it finds one you have " .. (USES_MANA and "food or a drink" or "food") .. " for. If two give the same buff, the bigger one goes first.\n\n"
+                .. (USES_MANA and "Food or drinks are skipped if you don't want any of their buffs." or "Food is skipped if you don't want any of its buffs."),
+            when = function() return db.buffFood == "unfed" end,
+        },
+    }
 
     SECTIONS = {}
     local function addSection(section) SECTIONS[#SECTIONS + 1] = section end
-    addSection({
-        tab = 1, title = "Health", macro = "health", order = healthOrder,
-        {
-            text = "Eat buff food:", tip = "Buff food is food that also makes you Well Fed or gives you another bonus.",
-            choices = {
-                { "Never", { buffFood = "never" }, "Only eats plain food and leaves your buff food alone." },
-                { "When I'm not Well Fed", { buffFood = "unfed" }, "Eats food that makes you Well Fed first, then goes back to plain food once you have the buff. "
-                    .. "In the buff's last 30 seconds, buff food is next again. The button on your bar shines when it is. Food with other bonuses is still left alone." },
-                { "Like any other food", { buffFood = "always" }, "Conjured food still goes first, then whatever restores the most health." },
-            },
-            button = { "Buff order", function() toggleOrder() end, "Opens the list of buffs, so you can pick a role or drag them into the order you want. Canteen goes down the list "
-                .. "until it finds one you have food for. If two give the same buff, the bigger one goes first. Food is skipped if you don't want any of its buffs.", when = function() return db.buffFood == "unfed" end },
-        },
-        {
-            text = "Use in combat:", choices = HEAL_CHOICES,
-            tip = "Each press uses one item. The healthstone goes first because it's free and has its own cooldown, so your potion stays ready. "
-                .. "If it's still on cooldown when combat starts, the potion goes first.",
-        },
-        HAS_HIDE and {
-            text = "Hide:", choices = hideChoices("stealthEat", "stealthPriority", "food"),
+    local healthSection = { tab = 1, title = "Health", macro = "health", order = healthOrder }
+    if not USES_MANA then healthSection[#healthSection + 1] = BUFF_SETTING end
+    healthSection[#healthSection + 1] = {
+        text = "Use in combat:", choices = HEAL_CHOICES,
+        tip = "Each press uses one item. The healthstone goes first because it's free and has its own cooldown, so your potion stays ready. "
+            .. "If it's still on cooldown when combat starts, the potion goes first.",
+    }
+    if not USES_MANA and HAS_HIDE then
+        healthSection[#healthSection + 1] = {
+            text = "Eat and stealth:", choices = hideChoices(),
             tip = HIDE_TIP,
-        } or nil,
-    })
+        }
+    end
+    addSection(healthSection)
     if USES_MANA then
         addSection({
             tab = 1, title = "Mana", macro = "mana", order = manaOrder,
@@ -1589,8 +1715,14 @@ do
                 tip = IS_MAGE and "Each press uses one item. The mana gem goes first because it's free and has its own cooldown, so your potion stays ready. "
                     .. "If it's still on cooldown when combat starts, the potion goes first." or "Mana and healing potions share a cooldown.",
             },
-            HAS_MANA_HIDE and {
-                text = "Hide:", choices = hideChoices("stealthDrink", "stealthDrinkPriority", "water"),
+        })
+        addSection({
+            tab = 1, title = "Eating and drinking", affects = "both",
+            tip = "Settings that apply to both food on Health and water on Mana.\n\n"
+                .. "Buff food and drinks share the same buff slot, so one setting controls both. Click an item in Don't Use if you want to skip just that one.",
+            BUFF_SETTING,
+            HAS_HIDE and {
+                text = "Stealth:", choices = hideChoices(),
                 tip = HIDE_TIP,
             } or nil,
         })
@@ -1645,8 +1777,8 @@ do
 end
 
 -- Everything lines up on these: icons, labels, what they're set to, and the buttons on the right.
-local WIDTH, HEIGHT, LINE, SETTING = 555, (USES_MANA and 448 or 336) + (IS_TROLL and (IS_MAGE and 46 or 26) or 0)
-    + (HAS_HIDE and 26 or 0) + (HAS_MANA_HIDE and 26 or 0), 20, 26 -- the last two: a line of text, and a row with a setting
+local WIDTH, HEIGHT, LINE, SETTING = 555, (USES_MANA and 494 or 336) + (IS_TROLL and (IS_MAGE and 46 or 26) or 0)
+    + (HAS_HIDE and 26 or 0), 20, 26 -- the last two: a line of text, and a row with a setting
 local ICON_X, LABEL_X, CONTROL_X, SIDE_X, SIDE_WIDTH = 20, 68, 190, 405, 130
 local FOOTER = 20 -- the middle of the bottom row, from the bottom
 local COLUMNS = USES_MANA
@@ -1756,15 +1888,19 @@ do
         anyShining = true
     end
 
-    -- A soft gold glow on the health button for as long as buff food is what it eats next. Like the green one, it
-    -- never touches the button itself. off: a fight is starting.
+    -- A soft gold glow on the health or mana button for as long as a buff food or drink is what it uses next.
+    -- Like the green one, it never touches the button itself. off: a fight is starting.
     function shine(off)
         local food = plan.health and plan.health.lines[1].item
-        local want = food and food.fed and db.buffFood == "unfed" and not off and not InCombatLockdown()
-        if not want and not anyShining then return end
+        local drink = USES_MANA and plan.mana and plan.mana.lines[1].item
+        local active = db.buffFood == "unfed" and not off and not InCombatLockdown()
+        local wantFood = active and food and food.fed
+        local wantDrink = active and drink and drink.fed
+        if not wantFood and not wantDrink and not anyShining then return end
         for button in pairs(shiningOn) do shiningOn[button] = nil end
         anyShining = false
-        if want then onBars(MACROS.health, lightShine) end
+        if wantFood then onBars(MACROS.health, lightShine) end
+        if wantDrink then onBars(MACROS.mana, lightShine) end
         for button, frame in pairs(shining) do
             if frame.on and not shiningOn[button] then
                 frame.on = false
@@ -1895,10 +2031,12 @@ do
             section.header:SetPoint("TOPLEFT", 0, y)
             section.header:SetPoint("TOPRIGHT", 0, y)
             local height = 18 + LINE * (1 + (section.macro and refreshSection(section) or section.heads and 1 or 0))
-            for _, head in ipairs(section.heads or {}) do
-                showIcon(head.icon, plan[head.macro])
-                head.icon:SetAlpha(db.lowBanner and 1 or 0.5)
-                head.name:SetAlpha(db.lowBanner and 1 or 0.5)
+            if section.heads then
+                for _, head in ipairs(section.heads) do
+                    showIcon(head.icon, plan[head.macro])
+                    head.icon:SetAlpha(db.lowBanner and 1 or 0.5)
+                    head.name:SetAlpha(db.lowBanner and 1 or 0.5)
+                end
             end
             if section.back then section.back:SetHeight(height - 6) end
             y = y - height
@@ -2040,7 +2178,14 @@ function changed(macro)
     syncOptionalEvents()
     refreshWindow()
     queue(0)
-    if InCombatLockdown() then setNote(macro, "|cffffd100Updates after combat|r") end
+    if InCombatLockdown() then
+        if macro == "both" then
+            setNote("health", "|cffffd100Updates after combat|r")
+            if USES_MANA then setNote("mana", "|cffffd100Updates after combat|r") end
+        else
+            setNote(macro, "|cffffd100Updates after combat|r")
+        end
+    end
 end
 
 -- The buff order, beside the window. The list rearranges itself while you drag.
@@ -2057,7 +2202,7 @@ do
             if not bonus then wanted = false end
             row.icon:SetShown(bonus ~= nil)
             if bonus then
-                row.icon:SetTexture(C_Spell.GetSpellTexture(bonus.spell))
+                row.icon:SetTexture(bonusIcon(bonus))
                 row.icon:SetDesaturated(not wanted)
             end
             row.name:SetFontObject(not bonus and "GameFontNormal" or wanted and "GameFontHighlight" or "GameFontDisable")
@@ -2158,7 +2303,7 @@ do
         if not BONUS[buffOrder[row.spot] ] then return end
         stopHints()
         held = row.spot
-        orderPanel.ghost.icon:SetTexture(C_Spell.GetSpellTexture(BONUS[buffOrder[held] ].spell))
+        orderPanel.ghost.icon:SetTexture(bonusIcon(BONUS[buffOrder[held] ]))
         drag(orderPanel.ghost)
         orderPanel.ghost:SetScript("OnUpdate", drag)
         orderPanel.ghost:Show()
@@ -2183,7 +2328,7 @@ do
             checkBuffOrder()
         end
         refreshOrder()
-        changed("health")
+        changed(USES_MANA and "both" or "health")
     end
 
     local function resetOrder()
@@ -2245,7 +2390,7 @@ do
                         db.buffRole = role
                         checkBuffOrder()
                         refreshOrder()
-                        changed("health")
+                        changed(USES_MANA and "both" or "health")
                     end)
                 end)
                 radio:SetTooltip(function(tooltip)
@@ -2270,7 +2415,7 @@ do
         reset:SetText("Reset to default")
         reset:SetScript("OnClick", function()
             resetOrder()
-            changed("health")
+            changed(USES_MANA and "both" or "health")
         end)
         addTip(reset, "Reset to default", "Goes back to matching your talents, with only Fishing under Don't Eat. Your other settings stay the same.")
         orderPanel.reset = reset
@@ -2541,7 +2686,7 @@ function buildItems(tab)
         { "Healthstones", "health", "stone" }, { "Mana potions", "mana", "potion" }, { "Mana gems", "mana", "gem" },
     }
     local SHOWN = { 1, 5, 3, 2, 7, 6, 4 } -- health, mana, then bandages, like the first tab
-    local TOP, NAME_X, WHY_X = -84, 41, 215 -- in a row: the number, the icon, the name, then what it does
+    local TOP, NAME_X, WHY_X, BUFF_X = -84, 41, 215, 305 -- in a row: number, icon, name, restore amount, buff icon + text
     local labels, rows = {}, {}
 
     -- Scrolls when it's long.
@@ -2565,19 +2710,33 @@ function buildItems(tab)
     empty:SetPoint("TOPLEFT", scroll, "TOPLEFT", LABEL_X, -4)
     for i, group in ipairs(GROUPS) do labels[i] = newText(list, "GameFontNormalSmall", LABEL_X, 0, group[1]) end
 
-    -- Buff food the setting never uses isn't listed, because turning it off here would change nothing. A line under the
-    -- title says so instead.
+    -- Buff food or drinks the setting never uses aren't listed, because turning them off here would change nothing.
+    -- A line under the title says so instead.
     local function ruledOut(item)
         return item.meal and item.buff and (db.buffFood == "never" or db.buffFood == "unfed" and not item.fed)
     end
 
     local function refreshNote(maxMana)
-        local any = false
+        local foodOff, drinkOff = false, false
+        local checkDrink = USES_MANA and maxMana > 0
         for _, item in ipairs(plan.bag) do
-            any = any or ruledOut(item) and (item.health > 0 or maxMana > 0 and item.mana > 0)
+            if ruledOut(item) then
+                if item.health > 0 then foodOff = true end
+                if checkDrink and item.mana > 0 then drinkOff = true end
+                if foodOff and (drinkOff or not checkDrink) then break end
+            end
         end
-        tab.buffNote:SetText(any and (db.buffFood == "unfed" and "Other buff food" or "Buff food") .. " is disabled and won't appear here." or "")
-        scroll:SetPoint("TOPLEFT", 0, any and TOP - 16 or TOP) -- below the second line, if there is one
+        local other = db.buffFood == "unfed" and "Other buff " or "Buff "
+        local note = ""
+        if foodOff and drinkOff then
+            note = other .. "food and drinks are disabled and won't appear here."
+        elseif foodOff then
+            note = other .. "food is disabled and won't appear here."
+        elseif drinkOff then
+            note = other .. "drinks are disabled and won't appear here."
+        end
+        tab.buffNote:SetText(note)
+        scroll:SetPoint("TOPLEFT", 0, note ~= "" and TOP - 16 or TOP) -- below the second line, if there is one
     end
 
     -- Why other buff food isn't being used: a word or two for the row, the whole reason for its tooltip, and the
@@ -2625,6 +2784,16 @@ function buildItems(tab)
         queue(0)
     end
 
+    local function buffIconFor(item)
+        if not item.bonus then return nil end
+        for _, key in ipairs(buffOrder) do
+            if item.bonus[key] and BONUS[key] then return bonusIcon(BONUS[key]) end
+        end
+        for _, bonus in ipairs(BONUSES) do
+            if item.bonus[bonus.key] then return bonusIcon(bonus) end
+        end
+    end
+
     local function newRow()
         local row = CreateFrame("Button", nil, list)
         row:SetSize(450, LINE)
@@ -2638,9 +2807,16 @@ function buildItems(tab)
         row.icon = row:CreateTexture(nil, "ARTWORK")
         row.icon:SetSize(16, 16)
         row.icon:SetPoint("LEFT", 20, 0)
+        row.buffIcon = row:CreateTexture(nil, "ARTWORK")
+        row.buffIcon:SetSize(14, 14)
+        row.buffIcon:SetPoint("LEFT", BUFF_X, 0)
+        row.buff = row:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+        row.buff:SetPoint("LEFT", BUFF_X + 18, 0)
+        row.buff:SetPoint("RIGHT")
+        row.buff:SetJustifyH("LEFT")
+        row.buff:SetWordWrap(false)
         row.why = row:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
         row.why:SetPoint("LEFT", WHY_X, 0)
-        row.why:SetPoint("RIGHT")
         row.why:SetJustifyH("LEFT")
         row.why:SetWordWrap(false)
         row.name = row:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
@@ -2662,9 +2838,15 @@ function buildItems(tab)
             local off = db.skipped[item.id] ~= nil
             if used and not off then number = number + 1 end
             placed[item.id] = true
-            local why, reason, buffOff = reasonFor(item, field, used and not off and GOLD or nil), nil, nil
-            if not used and not off then why, reason, buffOff = whySaved(item) end
-            entries[#entries + 1] = { id = item.id, group = i, icon = item.icon, name = item.name, why = why, off = off or buffOff ~= nil,
+            local why, buff = reasonParts(item, field)
+            local reason, buffOff = nil, nil
+            if not used and not off then
+                buff, reason, buffOff = whySaved(item)
+            elseif buff and used and not off then
+                buff = GOLD .. buff .. "|r"
+            end
+            entries[#entries + 1] = { id = item.id, group = i, icon = item.icon, name = item.name, why = why,
+                buff = buff, buffIcon = buff and buffIconFor(item) or nil, off = off or buffOff ~= nil,
                 count = item.count, number = used and not off and number or nil, reason = reason, buffOff = buffOff }
         end
         for _, item in ipairs(inPriority(plan.bag, field, kind, kind == "potion" and (field == "health" and maxHealth or maxMana) or nil)) do add(item, true) end
@@ -2679,7 +2861,7 @@ function buildItems(tab)
         refreshNote(maxMana)
         local used, y = 0, 0
         for _, i in ipairs(SHOWN) do
-            local mine = (GROUPS[i][2] ~= "mana" or maxMana > 0) and (GROUPS[i][3] ~= "gem" or IS_MAGE)
+            local mine = (GROUPS[i][2] ~= "mana" or USES_MANA and maxMana > 0) and (GROUPS[i][3] ~= "gem" or IS_MAGE)
             local entries = mine and entriesFor(i, maxHealth, maxMana) or {}
             labels[i]:SetShown(#entries > 0)
             if #entries > 0 then
@@ -2693,12 +2875,29 @@ function buildItems(tab)
                     local font = entry.number and "GameFontHighlightSmall" or "GameFontDisableSmall"
                     row.name:SetFontObject(font)
                     row.why:SetFontObject(font)
+                    row.buff:SetFontObject(font)
                     row.number:SetText(entry.number and entry.number .. "." or "")
                     row.cross:SetShown(entry.off)
                     row.icon:SetTexture(entry.icon)
                     row.icon:SetDesaturated(entry.off)
                     row.name:SetText(entry.count and not InCombatLockdown() and ("%s (%d)"):format(entry.name, entry.count) or entry.name)
                     row.why:SetText(entry.why)
+                    if entry.buff then
+                        local buffX = math.max(BUFF_X, WHY_X + math.ceil(row.why:GetStringWidth()) + 10)
+                        row.buffIcon:SetShown(entry.buffIcon ~= nil)
+                        if entry.buffIcon then
+                            row.buffIcon:SetPoint("LEFT", buffX, 0)
+                            row.buffIcon:SetTexture(entry.buffIcon)
+                            row.buffIcon:SetDesaturated(not entry.number)
+                        end
+                        row.buff:SetPoint("LEFT", entry.buffIcon and buffX + 18 or buffX, 0)
+                        row.buff:SetText(entry.buff)
+                        row.buff:Show()
+                    else
+                        row.buffIcon:Hide()
+                        row.buff:SetText("")
+                        row.buff:Hide()
+                    end
                     row:Show()
                     y = y - LINE
                 end
@@ -2793,7 +2992,7 @@ local function buildWindow()
         local page = window.pages[data.tab]
         local section = { macro = data.macro, tab = data.tab, settings = {} }
         buildHeader(page, section, data)
-        for j, setting in ipairs(data) do section.settings[j] = buildSetting(page, setting, data.macro) end
+        for j, setting in ipairs(data) do section.settings[j] = buildSetting(page, setting, data.macro or data.affects) end
         window.sections[i] = section
     end
     buildTabs()
@@ -2888,16 +3087,12 @@ function handlers.PLAYER_LOGIN()
         if db.stealthPriority ~= "shadowmeld" and db.stealthPriority ~= "class" then
             db.stealthPriority = oldStealthEat == true and "class" or "shadowmeld"
         end
-        if HAS_MANA_HIDE then
-            if db.stealthDrinkPriority ~= "shadowmeld" and db.stealthDrinkPriority ~= "class" then
-                db.stealthDrinkPriority = "shadowmeld"
-            end
-        else
-            db.stealthDrinkPriority = nil
-        end
     else
-        db.stealthPriority, db.stealthDrinkPriority = nil, nil
+        db.stealthPriority = nil
     end
+    db.stealthDrink, db.stealthDrinkPriority = nil, nil
+    if db.buffFood ~= "never" and db.buffFood ~= "unfed" and db.buffFood ~= "always" then db.buffFood = DEFAULTS.buffFood end
+    db.buffDrink = nil -- removed in favor of one shared Buff items setting
     if db.healWith ~= "stone-potion" and db.healWith ~= "stone" then db.healWith = DEFAULTS.healWith end -- choices that are gone now
     if db.manaWith ~= "gem" then db.manaWith = DEFAULTS.manaWith end
     if type(db.skipped) ~= "table" then db.skipped = {} end -- items you've turned off, each with its group and icon
@@ -2915,7 +3110,7 @@ function handlers.PLAYER_LOGIN()
     queue(2)
 end
 
-function handlers.BAG_UPDATE_DELAYED() queue() end
+function handlers.BAG_UPDATE_DELAYED() bagDirty = true queue() end
 
 function handlers.PLAYER_REGEN_ENABLED() queue() end
 
@@ -2992,7 +3187,7 @@ end
 if HAS_HIDE then
     local function onStealthChange()
         clearStealth()
-        if db and (db.stealthEat or HAS_MANA_HIDE and db.stealthDrink) then queue() end
+        if db and db.stealthEat then queue() end
     end
     handlers.SPELLS_CHANGED = onStealthChange
     if IS_DRUID then handlers.UPDATE_SHAPESHIFT_FORMS = onStealthChange end

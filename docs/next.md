@@ -4,13 +4,11 @@ Last updated December 30, 2026. Keep this current: when something here is done o
 
 ## Where things stand
 
-- **1.4** is releasing to CurseForge (`Canteen-v1.4-forever.zip`): adds optional `Eat and Stealth` / `Eat and Prowl in Cat Form` with red alert text for Rogues and Druids, removes the inline icon from Options > AddOns, and cleans up internal scoping and caching.
+- **2.0** is releasing to CurseForge (`Canteen-v2.0-forever.zip`): adds buff drinks and non-Well Fed food-slot stat-buff tracking (Blessed Sunfruit Juice, Blessed Sunfruit, Bottled Alterac Spring Water, Windblossom Berries, Darkclaw Bisque, Smoked Redgill, Forever teas/smoothies), unifies **Buff items** (`Never`, `When I'm not Well Fed`, `Any time`) and **Stealth** (including Night Elf Shadowmeld with overlap cooldown fallback) into a shared **Eating and drinking** section, streamlines Rogues and Warriors to two buttons, upgrades **Don't Use** with aligned stat icons and disabled-buff pulsing, ignores Cozy Sleeping Bag's `Resting` aura for the town banner, prevents settings edits from popping restocking progress, and reduces bag-update and tooltip overhead.
 - **GitHub** (`crabbiepants/Canteen`) is public with branch protection on `main` (no force pushes, no deleting, linear history).
-- **Eat/drink and Shadowmeld** is implemented on this branch for Night Elves, with a Hide choice under Health and a separate one under Mana for mana-using classes. Existing Health opt-in keeps its old class-first behavior, Mana starts Off on upgrade, overlap priorities start Shadowmeld-first with automatic cooldown-expiry recovery, and unrelated classes/races do not initialize it.
-- **Non-mana classes (Rogues and Warriors)** omit the Mana section on Buttons, the Mana column on Restocking, and `MP (Canteen)` macro writes on this branch (issue #10), shrinking the window and leaving any shared alt `MP (Canteen)` macro untouched.
-- **`wow-ui-sim` smoke coverage** checks that the TOC loads, the slash command is registered, and hide controls match the active client's race/class through the pinned `osso/wow-ui-sim` action in `.github/workflows/wow-ui-sim.yml`. Run the pinned local image with `bun run test:sim` (Docker Desktop on Apple Silicon uses `--platform linux/amd64`). Its default published image is Retail, so macro, specialization and other Forever-specific paths still need checking in the live game.
-- **The CurseForge page** is **public** and updated for 1.4 from [curseforge-page.md](curseforge-page.md).
-- **The upload to CurseForge** ran for real on `v1.1`, `v1.2`, and `v1.3` and succeeded. See [releasing.md](releasing.md).
+- **`wow-ui-sim` smoke coverage** checks that the TOC loads, the slash command is registered, and stealth/buff controls match the active client's race/class through the pinned `osso/wow-ui-sim` action in `.github/workflows/wow-ui-sim.yml`. Run the pinned local image with `bun run test:sim` (Docker Desktop on Apple Silicon uses `--platform linux/amd64`). Its default published image is Retail, so macro, specialization and other Forever-specific paths still need checking in the live game.
+- **The CurseForge page** is **public**; [curseforge-page.md](curseforge-page.md) and the 3 updated screenshots (`window.png`, `buff-order.png`, `dont-use.png`) are ready to publish on the live CurseForge page once `v2.0` is approved and downloadable.
+- **The upload to CurseForge** ran for real on `v1.1` through `v1.4` and succeeded. See [releasing.md](releasing.md).
 
 ## Planned
 
@@ -20,7 +18,8 @@ Last updated December 30, 2026. Keep this current: when something here is done o
 
 The tests pass for these, but nobody has looked:
 
-- `Eat/drink and Shadowmeld`, its Shadowmeld/class priority fallback, and the existing Stealth/Prowl paths (confirming `[stealth]` and `IsStealthed()` detect Shadowmeld, the cast keeps you seated while eating or drinking, the priority switches back automatically when a cooldown finishes, `/canteen stealth` shows the right red alert, `/stopmacro` keeps the consumable icon on `#showtooltip`, layouts fit across Night Elf Druid/Rogue/Mage/Warrior and Troll Rogue, and old Health settings do not enable Mana)
+- Non-Well Fed food-slot buff items/auras (`Blessed Sunfruit Juice` `13813`/`18141`, `Blessed Sunfruit` `18125`, `Alterac Spring Water` `23697`, `Windblossom Berries` `18191`, `Darkclaw Bisque` `470361`, `Smoked Redgill` `470367`) on a level 55+ character in live WoW Forever (the **Eating and drinking** layout, **Any time** / **Buff order** / **Don't Use** aligned buff icons, Peace Tea / Venomous Smoothie switching, Well Fed gating, gold shine, and Stealth on Night Elf Druid were verified in game)
+- Shadowmeld/class cooldown-expiry auto-switchback, `/canteen stealth` red alerts across overlap/class-only variants, and layouts on Night Elf Mage/Rogue/Warrior, Troll Rogue, and Troll Mage
 - Non-mana class layout on a Rogue or Warrior (2-section Buttons tab, 2-column Restocking tab, Bandages sample banner, and confirming an existing shared `MP (Canteen)` macro from a mana alt is left untouched)
 - Troll Rapid Regeneration paired with bandages and "Friend under mouse" in game (solo casting, layout, `/stopmacro [channeling]`, and macro rename were verified on a level 1 Troll)
 - Cold login with buff food like Jungle Stew already in your bags, confirming it appears without `/reload`
@@ -39,6 +38,5 @@ Don't build these without asking:
 - Leave raw fish alone, since people cook it
 - Move Stamina down the buff order for damage roles
 - Take the counts, like "(4)", off Don't Use
-- Optional UI sound alongside the red alert when Eat and Stealth/Prowl ignores a press while hidden ([issue #3](https://github.com/crabbiepants/Canteen/issues/3))
-- Extend Druid Cat Form Prowl to MP (Canteen) when drinking while already in Cat Form
+- Optional UI sound alongside the red alert when Stealth ignores a press while stealthed ([issue #3](https://github.com/crabbiepants/Canteen/issues/3))
 - Re-show the Low on supplies banner when opening a vendor that sells a supply category you're low on ([issue #14](https://github.com/crabbiepants/Canteen/issues/14))
