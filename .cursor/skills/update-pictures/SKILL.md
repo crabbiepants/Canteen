@@ -5,7 +5,7 @@ description: Compares Canteen's pictures in the readme and on CurseForge with ho
 
 # Update the pictures
 
-The originals are in `images`, and the readme shows all of these. Taking them uses `tools/see.ps1`, so read the `see-game` skill first and follow its rules: only look, never click or type in the game.
+The originals are in `images`, and the readme shows all of these. Taking them uses `tools/see.sh` (macOS) or `tools/see.ps1` (Windows), so read the `see-game` skill first and follow its rules and troubleshooting steps: only look, never click or type in the game.
 
 | File | Title on CurseForge | What the user opens |
 | --- | --- | --- |
@@ -40,7 +40,7 @@ Read the changes and list only the pictures they affect. A changed calculation o
 
 1. Check that the game has the same `Canteen.lua` as this folder. If not, install it, and ask the user to `/reload`.
 2. Tell the user what to open for the first picture, and wait for them to say it's ready. One at a time, in the table's order.
-3. Take the whole window, find Canteen in it, and cut the picture out of that same file. Its spot can change between shots. Use the old picture's framing, and its size if the game's UI scale hasn't changed. For the tooltip, use `-Wait 5`.
+3. Take the whole window, find Canteen in it, and cut the picture out of that same file. Its spot can change between shots. Use the old picture's framing, and its size if the game's UI scale hasn't changed. For the tooltip, use `--wait 5` (macOS) or `-Wait 5` (Windows).
 4. Look at the result. Take it again if an edge is cut off, or if chat, names or anything else that isn't Canteen is in it.
 
 ## 3. Compare
