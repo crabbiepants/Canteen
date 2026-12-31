@@ -135,7 +135,7 @@ lua tests/canteen.lua MAGE
 
 The globally installed `wow-addons` plugin is authoritative for cross-addon testing, release and Git policy. This README and the local project docs add Canteen-specific details and must not contradict that ruleset.
 
-`bun run test` runs the same two checks through the package script, and `bun run test:sim` runs the pinned `wow-ui-sim` Docker smoke test locally. `tests/load.lua` is run in CI through the pinned `osso/wow-ui-sim` action in `.github/workflows/wow-ui-sim.yml`. Keep the Lua tests: simulator smoke coverage does not replace them or trying changes in the game.
+`bun run test` runs the same two checks through the package script, and `bun run test:sim` runs the pinned `wow-ui-sim` Docker smoke test locally. `tests/load.lua` is run in CI through the shared `wow-forever-devkit` workflow in `.github/workflows/wow-ui-sim.yml`. Keep the Lua tests: simulator smoke coverage does not replace them or trying changes in the game.
 
 The default published simulator image is Retail unless its profile is explicitly marked `wowforever`. A Retail smoke pass is not proof that Forever-specific APIs or behavior work. Keep a final live WoW Forever check for those paths. See [AGENTS.md](AGENTS.md) for the full policy and sync rules.
 

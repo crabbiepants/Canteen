@@ -6,8 +6,8 @@ It does one thing and does it well. Setup is: drag the icons to your bars. Keep 
 
 ## Start here
 
-- The globally installed `wow-addons` plugin rules in `crabbiepants/wow-addons-plugin/rules/AGENTS.md` are authoritative for cross-addon policy (owner workflow, product/backward-compatibility discipline, native WoW Forever UI & API rules, performance/memory, testing, AddOns sync, and Git/release standards). This file adds Canteen-specific details and must not contradict it.
-- Global skills (`see-game`, `update-pictures`, `release-curseforge`, `code-review`, `create-story`) live in `wow-addons-plugin`.
+- The globally installed `wow-addons` plugin rules in `crabbiepants/wow-forever-devkit/rules/AGENTS.md` are authoritative for cross-addon policy (owner workflow, product/backward-compatibility discipline, native WoW Forever UI & API rules, performance/memory, testing, AddOns sync, and Git/release standards). This file adds Canteen-specific details and must not contradict it.
+- Global skills (`bootstrap-addon`, `see-game`, `update-pictures`, `release-curseforge`, `code-review`, `create-story`) live in `wow-forever-devkit`.
 - [docs/next.md](docs/next.md): where things stand, what's planned, and what hasn't been tried in the game. Read it first, and keep it current.
 - [docs/decisions.md](docs/decisions.md): what was decided and why, and what was left out. Check it before suggesting a feature, and add new decisions.
 - [docs/releasing.md](docs/releasing.md): Canteen-specific release details (project ID, shipped files, page links).
@@ -44,7 +44,7 @@ lua tests/canteen.lua MAGE
 - Every fix or new behavior gets a check in `tests/canteen.lua`.
 - CI (`.github/workflows/lua-tests.yml`) also runs `luac5.1 -p` across `Canteen.lua`, `tests/canteen.lua`, and `tests/load.lua`.
 - `tests/load.lua` is the `wow-ui-sim` smoke test. Run locally with `bun run test:sim` (pinned Docker image, `--platform linux/amd64` on Apple Silicon).
-- `.github/workflows/wow-ui-sim.yml` calls `osso/wow-ui-sim@v0.1.43` directly (`addon: Canteen`, `image-tag: 0.1.43`) because `Canteen` is a public repo and cannot call the private reusable workflow in `crabbiepants/wow-addons-plugin`. Keep the pin aligned with `wow-addons-plugin` and `package.json`.
+- `.github/workflows/wow-ui-sim.yml` calls the shared `crabbiepants/wow-forever-devkit` reusable workflow (`addon: Canteen`). Keep `package.json`'s local `test:sim` image tag aligned with `wow-forever-devkit`.
 - **Link once per computer:** `./tools/link.sh` (macOS) or `.\tools\link.ps1` (Windows). **Fallback when unlinked:** on Windows, `tools\install.ps1` runs both Lua tests and copies the four distributable files (skipping copy if already linked); on macOS, copy the four files to `/Applications/World of Warcraft/_forever_/Interface/AddOns/Canteen`.
 - **Repo hooks (run once after cloning):**
   ```sh

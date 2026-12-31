@@ -1,6 +1,6 @@
 # Canteen screenshots
 
-Originals live in `images/`, and `README.md` shows all of them. Use the global `see-game` and `update-pictures` skills from `wow-addons-plugin` to capture, compare, and replace outdated shots.
+Originals live in `images/`, and `README.md` shows all of them. Use the global `see-game` and `update-pictures` skills from `wow-forever-devkit` to capture, compare, and replace outdated shots.
 
 | File | Title on CurseForge | What the user opens |
 | --- | --- | --- |

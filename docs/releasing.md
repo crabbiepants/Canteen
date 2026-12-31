@@ -1,6 +1,6 @@
 # Releasing Canteen to CurseForge
 
-Follow the global `release-curseforge` skill in `wow-addons-plugin` for the full release workflow, copy-review gate, bad-release checks, and CurseForge page rules. This file keeps only Canteen-specific details.
+Follow the global `release-curseforge` skill in `wow-forever-devkit` for the full release workflow, copy-review gate, bad-release checks, and CurseForge page rules. This file keeps only Canteen-specific details.
 
 ## Canteen release details
 
