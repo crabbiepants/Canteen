@@ -4,6 +4,6 @@
   "scripts": {
     "test": "bun run test:lua",
     "test:lua": "lua tests/canteen.lua && lua tests/canteen.lua MAGE",
-    "test:sim": "docker run --rm --platform linux/amd64 -v \"$PWD:/app/Interface/AddOns/Canteen\" ghcr.io/osso/wow-ui-sim:0.1.43 run-tests Canteen"
+    "test:sim": "if [ -x \"/Applications/WoW Sim Forever.app/Contents/MacOS/wow-sim\" ]; then \"/Applications/WoW Sim Forever.app/Contents/MacOS/wow-sim\" --no-saved-vars --allow-ui-version-mismatch --addons-path \"$(dirname \"$PWD\")\" run-tests Canteen; else docker run --rm --platform linux/amd64 -v \"$PWD:/app/Interface/AddOns/Canteen\" ghcr.io/crabbiepants/wow-ui-sim-forever:0.1.44 run-tests Canteen; fi"
   }
 }
