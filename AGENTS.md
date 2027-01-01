@@ -43,8 +43,8 @@ lua tests/canteen.lua MAGE
 
 - Every fix or new behavior gets a check in `tests/canteen.lua`.
 - CI (`.github/workflows/lua-tests.yml`) also runs `luac5.1 -p` across `Canteen.lua`, `tests/canteen.lua`, and `tests/load.lua`.
-- `tests/load.lua` is the `wow-ui-sim` smoke test. Run locally with `bun run test:sim` (pinned Docker image, `--platform linux/amd64` on Apple Silicon).
-- `.github/workflows/wow-ui-sim.yml` calls the shared `crabbiepants/wow-forever-devkit` reusable workflow (`addon: Canteen`). Keep `package.json`'s local `test:sim` image tag aligned with `wow-forever-devkit`.
+- `tests/load.lua` is the `wow-ui-sim` smoke test. Run locally with `bun run test:sim` (prefers native `WoW Sim Forever.app` when installed, falling back to the pinned WoW Forever Docker image with `--platform linux/amd64` on Apple Silicon).
+- `.github/workflows/wow-ui-sim.yml` calls the shared `crabbiepants/wow-forever-devkit` reusable workflow (`addon: Canteen`). Keep `package.json`'s fallback Docker image tag aligned with `wow-forever-devkit`.
 - **Link once per computer:** `./tools/link.sh` (macOS) or `.\tools\link.ps1` (Windows). **Fallback when unlinked:** on Windows, `tools\install.ps1` runs both Lua tests and copies the four distributable files (skipping copy if already linked); on macOS, copy the four files to `/Applications/World of Warcraft/_forever_/Interface/AddOns/Canteen`.
 - **Repo hooks (run once after cloning):**
   ```sh
